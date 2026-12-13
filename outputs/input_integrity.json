@@ -1,0 +1,42 @@
+[
+  {
+    "file": "data/accounts_receivable.csv",
+    "sha256": "834b327711b343d94abfde31ecec47937392cd4accbb55a23c25a59e411844cf",
+    "matches_original": true
+  },
+  {
+    "file": "data/credit_file_items.csv",
+    "sha256": "a260a43b497013669752f80760316b819ff01921499ece67bb1897afa5e8ef4d",
+    "matches_original": true
+  },
+  {
+    "file": "data/financing_products.csv",
+    "sha256": "86d5778520f9383e4c36d579efc32fd06c8992a2fe3e3cd208b5d0aae68ac7d2",
+    "matches_original": true
+  },
+  {
+    "file": "data/sales_orders.csv",
+    "sha256": "8394316754f537156fb3df58731ef20c39ce6134a41ec1d04019d8d700e7cc35",
+    "matches_original": true
+  },
+  {
+    "file": "data/weekly_cashflow_forecast.csv",
+    "sha256": "76236f6d7360dfc32b72f73faf6875bf1890869a33a498bb6337d2f4a8c14e45",
+    "matches_original": true
+  },
+  {
+    "file": "data/working_capital_cases.csv",
+    "sha256": "b5de3ceda68f14102a292001f8070edf5cad2959c121fdd0b91b2cc9021a397b",
+    "matches_original": true
+  },
+  {
+    "file": "practice_set/practice_t1_cashflow.csv",
+    "sha256": "7cdee38996f441b3c02818299c500993621e30055d893aca3c802f7dc3acf51c",
+    "matches_original": true
+  },
+  {
+    "file": "practice_set/practice_t1_eligibility.csv",
+    "sha256": "f52c1599f941551b989d13bc522ac18a26dd96b5982449f66667621636d84293",
+    "matches_original": true
+  }
+]

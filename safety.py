@@ -1,0 +1,118 @@
+"""Conservative, explicitly hypothetical financing safety gates. No transactions or approval."""
+from engine import *
+from decimal import ROUND_HALF_UP
+from baseline_evaluate import evaluate as baseline
+
+DOCS={
+ 'han_muc_hien_huu':'Xác nhận hạn mức khả dụng|Điều khoản và lịch trả nợ',
+ 'tsbd_cung':'Hồ sơ sở hữu tài sản|Định giá và kiểm tra thế chấp',
+ 'hang_ton_hoac_tsbd':'Chứng từ hàng tồn/tài sản|Định giá và kiểm tra thế chấp',
+ 'khoan_phai_thu':'Hóa đơn|Xác nhận công nợ|Quyền chuyển nhượng khoản phải thu',
+ 'chuoi_cung_ung':'Xác nhận chương trình chuỗi|Hóa đơn và xác nhận người mua',
+ 'chung_tu_xuat':'Bộ chứng từ xuất khẩu|Xác nhận thanh toán',
+ 'san_tmdt':'Sao kê sàn|Xác nhận doanh thu chờ về',
+ 'don_hang':'Hợp đồng/đơn hàng|Dự toán chi phí|Lịch giao và thu tiền',
+ 'nong_san':'Hồ sơ tài sản nông nghiệp|Kế hoạch mùa vụ và đầu ra',
+ 'tin_chap':'Phương án sử dụng vốn|Chứng minh dòng tiền trả nợ',
+ 'tin_chap_co_dieu_kien':'Phương án sử dụng vốn|Chứng minh dòng tiền trả nợ|Hồ sơ tài sản nếu áp dụng',
+}
+def money(x): return int(Decimal(x).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+
+def simulate(w,disb,repay,amount,cost,shock=False,receipts=(),delay_days=0):
+    """Week-end balances; fee+interest at maturity, bullet principal. No receipt added to baseline.
+    Delay stress moves only receipts that can be mapped to available weekly inflow.
+    """
+    if not w or len(w)!=26 or [n(x,'tuan') for x in w]!=list(range(1,27)): raise ValueError('Invalid simulation weeks')
+    if amount<0 or cost<0 or repay<disb: raise ValueError('Invalid financing schedule')
+    start=day(w[0]['ngay_bat_dau']); end=day(w[-1]['ngay_ket_thuc'])
+    if not start<=disb<=repay<=end: raise ValueError('Schedule outside forecast horizon')
+    b=n(w[0],'so_du_dau_vnd'); out=[]; shifts=Counter()
+    if delay_days:
+        for _,d,v in receipts:
+            k=(d-start).days//7; j=(d+timedelta(days=delay_days)-start).days//7
+            if not 0<=k<26: raise ValueError('Receipt outside horizon')
+            shifts[k]-=v; shifts[j]+=v
+        if any(n(r,'thu_ky_vong_vnd')+shifts[i]<0 for i,r in enumerate(w)): raise ValueError('Receipt cannot be mapped to forecast')
+    for i,r in enumerate(w):
+        a=day(r['ngay_bat_dau']); z=day(r['ngay_ket_thuc']); inflow=n(r,'thu_ky_vong_vnd')+shifts[i]; outflow=n(r,'chi_ky_vong_vnd')
+        if shock: inflow=money(Decimal(inflow)*Decimal('.95')); outflow=money(Decimal(outflow)*Decimal('1.05'))
+        draw=amount if a<=disb<=z else 0; principal=amount if a<=repay<=z else 0; fee=cost if principal else 0
+        b+=inflow-outflow+draw-principal-fee
+        out.append(dict(tuan=i+1,inflow_vnd=inflow,outflow_vnd=outflow,disbursement_vnd=draw,principal_vnd=principal,interest_and_fee_vnd=fee,balance_vnd=b))
+    return out
+
+def source_pool(c,p,ar,orders,disb,repay,ref,w):
+    """Actual source identifiers, amounts, expected dates; no claim of legal assignment."""
+    src=p['nguon_tai_san']; restricted=src in {'khoan_phai_thu','chuoi_cung_ung','chung_tu_xuat','san_tmdt','don_hang','nong_san'}
+    pool=[]
+    for r in ar:
+        if r['sme_id']!=c['sme_id']: raise ValueError('Foreign AR')
+        if not r['ngay_thu_du_kien'] or n(r,'con_lai_vnd')<=0: continue
+        if restricted and r['invoice_id']!=ref: continue
+        if restricted and src in {'khoan_phai_thu','chuoi_cung_ung'} and (not n(r,'xac_nhan_cong_no') or r['phan_loai_khach']=='san_tmdt'): continue
+        d=day(r['ngay_thu_du_kien'])
+        if disb<=d<=repay: pool.append((r['invoice_id'],d,n(r,'con_lai_vnd')))
+    for r in orders:
+        if r['sme_id']!=c['sme_id']: raise ValueError('Foreign order')
+        if not r['ngay_thu_tien_du_kien'] or r['trang_thai']!='da_ky_chua_giao': continue
+        if restricted and r['order_id']!=ref: continue
+        d=day(r['ngay_thu_tien_du_kien']); v=max(0,n(r,'gia_tri_hop_dong_vnd')-n(r,'da_tam_ung_vnd'))
+        if disb<=d<=repay and v: pool.append((r['order_id'],d,v))
+    # Harvest proxy: incremental weekly inflow above adjacent ordinary weeks.
+    if src=='nong_san':
+        if not c['ngay_thu_vu_du_kien']: return []
+        d=day(c['ngay_thu_vu_du_kien'])
+        if not disb<=d<=repay: return []
+        k=(d-day(w[0]['ngay_bat_dau'])).days//7
+        if not 0<k<len(w)-1: return []
+        ordinary=max(n(w[k-1],'thu_ky_vong_vnd'),n(w[k+1],'thu_ky_vong_vnd'))
+        # Subtract known receipts as well (conservative; may overlap ordinary inflow).
+        a=day(w[k]['ngay_bat_dau']); z=day(w[k]['ngay_ket_thuc'])
+        known=sum(n(r,'con_lai_vnd') for r in ar if r['ngay_thu_du_kien'] and a<=day(r['ngay_thu_du_kien'])<=z and n(r,'con_lai_vnd')>0)
+        known+=sum(max(0,n(r,'gia_tri_hop_dong_vnd')-n(r,'da_tam_ung_vnd')) for r in orders if r['trang_thai']=='da_ky_chua_giao' and r['ngay_thu_tien_du_kien'] and a<=day(r['ngay_thu_tien_du_kien'])<=z)
+        proxy=max(0,n(w[k],'thu_ky_vong_vnd')-ordinary-known)
+        return [('vu_mua_du_bao:'+c['sme_id'],d,proxy)] if proxy else []
+    # Avoid assigning more named receipts than aggregate forecast inflows for their week.
+    # Prefer latest receipts; entire invoice must fit. This is a plausibility check, not reconciliation.
+    start=day(w[0]['ngay_bat_dau']); capacity={i:n(r,'thu_ky_vong_vnd') for i,r in enumerate(w)}; selected=[]; seen=set()
+    for id,d,v in sorted(pool,key=lambda x:(x[1],x[2],x[0]),reverse=True):
+        k=(d-start).days//7
+        if id not in seen and k in capacity and v<=capacity[k]:
+            selected.append((id,d,v)); capacity[k]-=v; seen.add(id)
+    return selected
+
+def evaluate_safe(c,p,s,w,ar,orders,docs):
+    if any(x.get('sme_id')!=c['sme_id'] for x in [*w,*ar,*orders,*docs]) or s['case_id']!=c['case_id']: raise ValueError('Cross-customer evaluation input')
+    if eligibility(c,p): raise ValueError('Product not eligible under Appendix A')
+    e=baseline(c,p,s,w,ar,orders); amount=e['so_tien_tai_tro_vnd']; cost=e['chi_phi_uoc_tinh_vnd']; buf=s['muc_an_toan_btc_vnd']; disb=day(e['ngay_giai_ngan_gia_dinh']); rep=e['ngay_tra_no_tham_chieu']; flags=[]; sim=[]; stress=[]; delay=[]; receipts=[]; total=amount+cost
+    if not e['dat_danh_gia_so_bo']: flags.append('BASELINE_REJECTED')
+    if not e['kip_tien_do'] or disb>day(e['ngay_chi_dung_de_tinh']): flags.append('LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED')
+    if e['so_ngay_su_dung_von']>e['ky_han_toi_da_ngay']: flags.append('TENOR_EXCEEDED')
+    if amount<s['nhu_cau_von_btc_vnd']: flags.append('FUNDING_GAP_UNVERIFIED')
+    if s['thieu_hut_co_cau']: flags.append('STRUCTURAL_DEFICIT')
+    if rep:
+        repay=day(rep)
+        # Align actual repayment date to minimum 7-day use; never simulate beyond horizon.
+        repay=max(repay,disb+timedelta(days=7)); e['ngay_tra_no_tham_chieu']=str(repay)
+        if day(w[0]['ngay_bat_dau'])<=disb<=repay<=day(w[-1]['ngay_ket_thuc']):
+            receipts=source_pool(c,p,ar,orders,disb,repay,e['nguon_tra_no_tham_chieu'],w)
+            if sum(v for _,_,v in receipts)<total: flags.append('NAMED_SOURCE_INSUFFICIENT')
+            sim=simulate(w,disb,repay,amount,cost)
+            stress=simulate(w,disb,repay,amount,cost,shock=True)
+            if receipts: delay=simulate(w,disb,repay,amount,cost,receipts=receipts,delay_days=14)
+            if min(x['balance_vnd'] for x in sim)<0: flags.append('POST_FINANCING_NEGATIVE')
+            if min(x['balance_vnd'] for x in sim)<buf: flags.append('POST_FINANCING_BELOW_BUFFER')
+        else: flags.append('SCHEDULE_OUTSIDE_HORIZON')
+    else: flags.append('REPAYMENT_DATE_MISSING')
+    if not receipts and 'NAMED_SOURCE_INSUFFICIENT' not in flags: flags.append('NAMED_SOURCE_MISSING')
+    missing='|'.join(x['ten_ho_so'] for x in docs if x['trang_thai']=='thieu')
+    status='BLOCKED_OR_UNVERIFIED' if flags else 'CONDITIONAL_RM_REVIEW'
+    repayment_balance=next((x['balance_vnd'] for x in sim if x['principal_vnd']), '')
+    e.update(baseline_pass=e['dat_danh_gia_so_bo'],dat_danh_gia_so_bo=int(not flags),safety_status=status,safety_blockers='|'.join(flags),repayment_sources='|'.join(f'{id}@{d}:{v}' for id,d,v in receipts),repayment_source_total_vnd=sum(v for _,_,v in receipts),repayment_total_vnd=total,post_min_balance_vnd=min((x['balance_vnd'] for x in sim),default=''),post_negative_weeks=sum(x['balance_vnd']<0 for x in sim) if sim else '',post_below_buffer_weeks=sum(x['balance_vnd']<buf for x in sim) if sim else '',repayment_week_balance_vnd=repayment_balance,stress_5pct_min_vnd=min((x['balance_vnd'] for x in stress),default=''),stress_delay14_min_vnd=min((x['balance_vnd'] for x in delay),default=''),stress_risk=int(any(x['balance_vnd']<0 for x in stress+delay)),common_docs_missing=missing,product_docs_to_verify=DOCS[p['nguon_tai_san']],document_status='CONDITIONAL_DOCUMENTS_REQUIRED',loan_approved=0)
+    if e['stress_risk'] and not flags: e['safety_status']='CONDITIONAL_STRESS_MITIGATION_AND_RM_REVIEW'
+    if p['nguon_tai_san']=='nong_san' and receipts:
+        e['loai_nguon_tra_no']='vu_mua_uoc_tinh_tu_dong_tien'
+        e['ghi_chu']='Nguồn vụ mùa là phần tăng dòng tiền tuần thu hoạch so với tuần liền kề, trừ khoản thu đã biết; chưa xác minh. RM phải xác nhận hợp đồng đầu ra, số tiền và ngày thu trước tư vấn.'
+    if receipts: e['nguon_tra_no_tham_chieu']='|'.join(id for id,_,_ in receipts)
+    else: e['nguon_tra_no_tham_chieu']=''
+    return e,sim,stress,delay

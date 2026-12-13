@@ -1,0 +1,25 @@
+PASS unique cases match input
+PASS unique weeks match input
+PASS each case has weeks 1..26
+PASS raw balances and flows agree
+PASS unique product pairs match input
+PASS in scope count matches input
+PASS no eligible outside scope
+PASS all ten rule flags consistent
+PASS 50/50 practice cashflow
+PASS 684/684 practice eligibility
+PASS BRD buffer gap formula
+PASS no duplicate decisions
+PASS draft uses only eligible products
+PASS no zero need or structural case receives draft loan
+PASS draft only, no approval
+PASS selected full coverage
+PASS selected within strict tenor and deadline
+PASS selected named sources cover principal plus cost
+PASS selected simulated balance always at least buffer
+PASS no customer publication or loan approval
+PASS all selected have product document review
+PASS stress risk is never hidden
+PASS six V1 unsafe profiles not selected or corrected
+PASS independent simulation ledger reconciliation
+PASS only expected two BRD differences

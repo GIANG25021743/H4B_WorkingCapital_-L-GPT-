@@ -1,0 +1,6 @@
+# V3 – sửa nguồn trả nợ vụ mùa
+Dòng 62 trước đây trả về danh sách rỗng cho mọi sản phẩm nông nghiệp. V3 dùng giả định thận trọng: phần tăng thu tuần thu hoạch so với mức lớn nhất của hai tuần liền kề, trừ các khoản thu hóa đơn/đơn hàng đã biết, tối thiểu bằng 0. Không cộng thêm vào dòng tiền gốc. Không dùng giá trị tài sản bảo đảm làm tiền thu. Không có tuần liền kề hoặc không có phần tăng thì không xác nhận nguồn. Đây là giả định phân tích, không phải quy tắc bắt buộc của BTC hay khoản thu đã xác minh. RM phải kiểm tra đầu ra, số tiền, ngày thu, tránh trùng lặp; stress test dịch khoản thu 14 ngày.
+
+SME0010: tuần 19 thu 4.438.686.000; chi 306.292.000; thuần 4.132.394.000. Proxy vụ mùa 4.106.911.000; nhu cầu 3.827.000.000; chi phí P-AGR-SEA 105.840.141; tổng trả 3.932.840.141. P-VPB-AGR ngoài phạm vi thị trường. Phương án Agribank chỉ là dự thảo nội bộ có điều kiện; stress 14 ngày âm 3.634.053.141. Không phê duyệt vay.
+
+Kết quả V3: 841 phương án có điều kiện (839 có rủi ro stress), 364 thiếu bằng chứng/phương án, 120 không cần vốn, 25 thiếu hụt cơ cấu. 50/50 cashflow, 684/684 eligibility, 25/25 kiểm tra batch, 47 unit tests. 8 file CSV đầu vào khớp byte với dataset BTC. Giữ nguyên công thức số dư, phạm vi và điều kiện Appendix A. Không có UI hoặc kiểm thử tích hợp ngân hàng trong gói batch này.

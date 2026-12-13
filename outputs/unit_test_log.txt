@@ -1,0 +1,52 @@
+test_R01_scope (test_engine.Rules.test_R01_scope) ... ok
+test_R01_segment (test_engine.Rules.test_R01_segment) ... ok
+test_R02_cic (test_engine.Rules.test_R02_cic) ... ok
+test_R02_overdue (test_engine.Rules.test_R02_overdue) ... ok
+test_R03_month (test_engine.Rules.test_R03_month) ... ok
+test_R03_year (test_engine.Rules.test_R03_year) ... ok
+test_R04_revenue (test_engine.Rules.test_R04_revenue) ... ok
+test_R05_sector (test_engine.Rules.test_R05_sector) ... ok
+test_R06_einvoice (test_engine.Rules.test_R06_einvoice) ... ok
+test_R06_main_bank (test_engine.Rules.test_R06_main_bank) ... ok
+test_R07_chain (test_engine.Rules.test_R07_chain) ... ok
+test_R08_agri (test_engine.Rules.test_R08_agri) ... ok
+test_R08_hard (test_engine.Rules.test_R08_hard) ... ok
+test_R08_inventory (test_engine.Rules.test_R08_inventory) ... ok
+test_R09_marketplace (test_engine.Rules.test_R09_marketplace) ... ok
+test_R09_source (test_engine.Rules.test_R09_source) ... ok
+test_R10_threshold (test_engine.Rules.test_R10_threshold) ... ok
+test_brd_buffer_only (test_engine.Rules.test_brd_buffer_only) ... ok
+test_duplicate_week (test_engine.Rules.test_duplicate_week) ... ok
+test_missing_week (test_engine.Rules.test_missing_week) ... ok
+test_structural (test_engine.Rules.test_structural) ... ok
+test_zero_need_eligibility_independent (test_engine.Rules.test_zero_need_eligibility_independent) ... ok
+test_boolean (test_safety.SafetyTests.test_boolean) ... ok
+test_cost (test_safety.SafetyTests.test_cost) ... ok
+test_cross_customer_ar (test_safety.SafetyTests.test_cross_customer_ar) ... ok
+test_document_checklist (test_safety.SafetyTests.test_document_checklist) ... ok
+test_factoring (test_safety.SafetyTests.test_factoring) ... ok
+test_foreign_week (test_safety.SafetyTests.test_foreign_week) ... ok
+test_harvest_proxy_sme0010 (test_safety.SafetyTests.test_harvest_proxy_sme0010) ... ok
+test_harvest_without_increment (test_safety.SafetyTests.test_harvest_without_increment) ... ok
+test_ineligible_cannot_evaluate (test_safety.SafetyTests.test_ineligible_cannot_evaluate) ... ok
+test_invalid_cic_negative (test_safety.SafetyTests.test_invalid_cic_negative) ... ok
+test_invalid_cic_six (test_safety.SafetyTests.test_invalid_cic_six) ... ok
+test_invalid_cic_zero (test_safety.SafetyTests.test_invalid_cic_zero) ... ok
+test_late_draw (test_safety.SafetyTests.test_late_draw) ... ok
+test_missing_amount (test_safety.SafetyTests.test_missing_amount) ... ok
+test_missing_named_source (test_safety.SafetyTests.test_missing_named_source) ... ok
+test_negative_inflow (test_safety.SafetyTests.test_negative_inflow) ... ok
+test_negative_outflow (test_safety.SafetyTests.test_negative_outflow) ... ok
+test_no_double_count (test_safety.SafetyTests.test_no_double_count) ... ok
+test_outside_horizon (test_safety.SafetyTests.test_outside_horizon) ... ok
+test_post_finance_negative_gate (test_safety.SafetyTests.test_post_finance_negative_gate) ... ok
+test_product_bad_tenor (test_safety.SafetyTests.test_product_bad_tenor) ... ok
+test_stress_receipt_delay (test_safety.SafetyTests.test_stress_receipt_delay) ... ok
+test_tenor (test_safety.SafetyTests.test_tenor) ... ok
+test_unknown_segment (test_safety.SafetyTests.test_unknown_segment) ... ok
+test_zero_asset_rev (test_safety.SafetyTests.test_zero_asset_rev) ... ok
+
+----------------------------------------------------------------------
+Ran 47 tests (duration omitted for reproducibility)
+
+OK

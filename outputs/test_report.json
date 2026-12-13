@@ -1,0 +1,149 @@
+{
+  "tests": [
+    {
+      "test": "unique cases match input",
+      "passed": true
+    },
+    {
+      "test": "unique weeks match input",
+      "passed": true
+    },
+    {
+      "test": "each case has weeks 1..26",
+      "passed": true
+    },
+    {
+      "test": "raw balances and flows agree",
+      "passed": true
+    },
+    {
+      "test": "unique product pairs match input",
+      "passed": true
+    },
+    {
+      "test": "in scope count matches input",
+      "passed": true
+    },
+    {
+      "test": "no eligible outside scope",
+      "passed": true
+    },
+    {
+      "test": "all ten rule flags consistent",
+      "passed": true
+    },
+    {
+      "test": "50/50 practice cashflow",
+      "passed": true
+    },
+    {
+      "test": "684/684 practice eligibility",
+      "passed": true
+    },
+    {
+      "test": "BRD buffer gap formula",
+      "passed": true
+    },
+    {
+      "test": "no duplicate decisions",
+      "passed": true
+    },
+    {
+      "test": "draft uses only eligible products",
+      "passed": true
+    },
+    {
+      "test": "no zero need or structural case receives draft loan",
+      "passed": true
+    },
+    {
+      "test": "draft only, no approval",
+      "passed": true
+    },
+    {
+      "test": "selected full coverage",
+      "passed": true
+    },
+    {
+      "test": "selected within strict tenor and deadline",
+      "passed": true
+    },
+    {
+      "test": "selected named sources cover principal plus cost",
+      "passed": true
+    },
+    {
+      "test": "selected simulated balance always at least buffer",
+      "passed": true
+    },
+    {
+      "test": "no customer publication or loan approval",
+      "passed": true
+    },
+    {
+      "test": "all selected have product document review",
+      "passed": true
+    },
+    {
+      "test": "stress risk is never hidden",
+      "passed": true
+    },
+    {
+      "test": "six V1 unsafe profiles not selected or corrected",
+      "passed": true
+    },
+    {
+      "test": "independent simulation ledger reconciliation",
+      "passed": true
+    },
+    {
+      "test": "only expected two BRD differences",
+      "passed": true
+    }
+  ],
+  "passed": 25,
+  "total": 25,
+  "cashflow": {
+    "passed": 50,
+    "total": 50
+  },
+  "eligibility": {
+    "passed": 684,
+    "total": 684,
+    "tp": 218,
+    "tn": 466,
+    "fp": 0,
+    "fn": 0,
+    "reason_exact": 671
+  },
+  "cases": 1350,
+  "weeks": 35100,
+  "all_pairs": 33750,
+  "in_scope_pairs": 18200,
+  "eligible_pairs": 5929,
+  "factual_shortage_cases": 1228,
+  "buffer_only_cases": 2,
+  "structural_deficit_cases": 25,
+  "total_funding_need_vnd": 3313026000000,
+  "total_factual_deficit_vnd": 3018494423000,
+  "decision_counts": {
+    "phuong_an_co_dieu_kien_rm_xac_minh": 841,
+    "khong_can_von": 120,
+    "chua_co_phuong_an_an_toan_du_bang_chung": 364,
+    "khong_nen_vay_thieu_hut_co_cau": 25
+  },
+  "selected_candidates": 841,
+  "selected_negative_weeks": 0,
+  "selected_stress_risk": 839,
+  "blocker_counts": {
+    "FUNDING_GAP_UNVERIFIED": 3511,
+    "POST_FINANCING_NEGATIVE": 3065,
+    "POST_FINANCING_BELOW_BUFFER": 3403,
+    "BASELINE_REJECTED": 1172,
+    "LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED": 495,
+    "REPAYMENT_DATE_MISSING": 655,
+    "NAMED_SOURCE_MISSING": 655,
+    "STRUCTURAL_DEFICIT": 145,
+    "NAMED_SOURCE_INSUFFICIENT": 760
+  }
+}
