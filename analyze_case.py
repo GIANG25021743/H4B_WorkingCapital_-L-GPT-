@@ -1,4 +1,10 @@
-"""Single-SME working capital assessment CLI & API backed by SQLite storage via sme_id."""
+"""Read-only single-SME working capital analyzer: fetches stored records by sme_id from SQLite.
+
+Usage flow:
+1. Business registers / logs in on the App (or via manage_profile.py) and updates their profile tables.
+2. analyze_case.py receives ONLY sme_id, loads stored tables from SQLite, diagnoses any missing/weak
+   profile items, and executes the deterministic V3 cashflow, Appendix A, and safety evaluation.
+"""
 from __future__ import annotations
 
 import argparse
@@ -7,8 +13,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from evaluate import evaluate_bundle, run as _evaluate_run
-from storage.db import DEFAULT_DATA_DIR, DEFAULT_DB_PATH, ensure_ready_db, upsert_sme_bundle
+from evaluate import audit_profile_completeness, evaluate_bundle, run as _evaluate_run
+from storage.db import DEFAULT_DATA_DIR, DEFAULT_DB_PATH, ensure_ready_db
 
 
 def analyze_sme(
@@ -20,7 +26,7 @@ def analyze_sme(
     include_weekly_detail: bool = True,
     save_run: bool = False,
 ) -> dict[str, Any]:
-    """Load 1 SME's records by sme_id from SQLite storage and evaluate financing options."""
+    """Retrieve stored records of sme_id from SQLite and run evaluation + completeness diagnostics."""
     ready_db = ensure_ready_db(db_path=db_path, data_dir=data_dir, auto_seed=auto_seed)
     return _evaluate_run(
         sme_id=sme_id,
@@ -39,21 +45,16 @@ def _cli() -> None:
         sys.stderr.reconfigure(encoding='utf-8')
 
     parser = argparse.ArgumentParser(
-        description='Phân tích nhu cầu vốn lưu động & phương án tài trợ cho 1 doanh nghiệp qua sme_id từ kho lưu trữ SQLite.'
+        description='Phân tích hồ sơ vốn lưu động của 1 doanh nghiệp bằng cách truy vấn sme_id từ kho lưu trữ SQLite.'
     )
     parser.add_argument(
         'sme_id',
-        nargs='?',
-        help='Mã doanh nghiệp cần đánh giá (ví dụ: SME1091, SME0009, SME0007, SME1350).',
+        help='Mã doanh nghiệp cần đánh giá đã lưu trong DB (ví dụ: SME1091, SME1351...).',
     )
     parser.add_argument(
         '--db',
         default=str(DEFAULT_DB_PATH),
         help='Đường dẫn file SQLite lưu trữ hồ sơ (mặc định: storage/working_capital.db).',
-    )
-    parser.add_argument(
-        '--upsert-json',
-        help='Đường dẫn file JSON chứa hồ sơ của 1 doanh nghiệp để lưu/cập nhật vào DB trước khi phân tích.',
     )
     parser.add_argument(
         '--include-simulations',
@@ -63,7 +64,7 @@ def _cli() -> None:
     parser.add_argument(
         '--summary-only',
         action='store_true',
-        help='Lược bỏ mảng chi tiết 26 tuần dòng tiền gốc để JSON gọn hơn cho LLM.',
+        help='Lược bỏ mảng chi tiết 26 tuần dòng tiền gốc để JSON gọn hơn cho AI Agent.',
     )
     parser.add_argument(
         '--save-run',
@@ -73,7 +74,7 @@ def _cli() -> None:
     parser.add_argument(
         '--no-auto-seed',
         action='store_true',
-        help='Không tự động nạp dữ liệu từ thư mục data/ nếu DB đang trống.',
+        help='Không tự động nạp dữ liệu mẫu từ thư mục data/ nếu DB đang trống.',
     )
     parser.add_argument(
         '--out',
@@ -81,25 +82,31 @@ def _cli() -> None:
     )
     args = parser.parse_args()
 
-    target_sme_id = args.sme_id
-    if args.upsert_json:
-        ensure_ready_db(db_path=args.db, auto_seed=not args.no_auto_seed)
-        payload = json.loads(Path(args.upsert_json).read_text(encoding='utf-8-sig'))
-        saved_id = upsert_sme_bundle(payload, db_path=args.db)
-        if not target_sme_id:
-            target_sme_id = saved_id
-
-    if not target_sme_id:
-        parser.error('Vui lòng truyền mã doanh nghiệp sme_id (ví dụ: python analyze_case.py SME1091) hoặc dùng --upsert-json.')
-
-    result = analyze_sme(
-        sme_id=target_sme_id,
-        db_path=args.db,
-        auto_seed=not args.no_auto_seed,
-        include_simulations=args.include_simulations,
-        include_weekly_detail=not args.summary_only,
-        save_run=args.save_run,
-    )
+    try:
+        result = analyze_sme(
+            sme_id=args.sme_id,
+            db_path=args.db,
+            auto_seed=not args.no_auto_seed,
+            include_simulations=args.include_simulations,
+            include_weekly_detail=not args.summary_only,
+            save_run=args.save_run,
+        )
+    except KeyError as exc:
+        print(
+            json.dumps(
+                {
+                    'status': 'error',
+                    'error_type': 'SME_NOT_FOUND',
+                    'sme_id': args.sme_id,
+                    'message': str(exc),
+                    'hint': 'Doanh nghiệp cần đăng ký/đăng nhập trên App và lưu hồ sơ trước khi gọi phân tích.',
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
     formatted = json.dumps(result, ensure_ascii=False, indent=2)
     if args.out:

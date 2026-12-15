@@ -1,66 +1,97 @@
--- Hệ thống Quản trị Hồ sơ Đánh giá Vốn lưu động SME (SQLite Schema)
--- Chia thông tin 1 doanh nghiệp thành các bảng chuyên biệt theo đúng nghiệp vụ V3.
+-- Hệ thống Quản trị Tài khoản, Hồ sơ & Đánh giá Vốn lưu động SME (SQLite Schema)
+-- Hỗ trợ: Đăng ký tài khoản với hồ sơ cơ bản trống -> Cập nhật từng bảng hồ sơ -> Phân tích theo sme_id.
 
 PRAGMA foreign_keys = ON;
 
--- 1. Hồ sơ định danh & pháp lý doanh nghiệp (1 dòng / doanh nghiệp)
+-- 1. Hồ sơ định danh & pháp lý cơ bản của doanh nghiệp (1 dòng / doanh nghiệp)
 CREATE TABLE IF NOT EXISTS sme_profiles (
     sme_id TEXT PRIMARY KEY CHECK (length(trim(sme_id)) > 0),
-    ten_doanh_nghiep TEXT NOT NULL,
+    ten_doanh_nghiep TEXT NOT NULL CHECK (length(trim(ten_doanh_nghiep)) > 0),
     ma_so_thue_gia_lap TEXT NOT NULL DEFAULT '',
-    loai_hinh TEXT NOT NULL CHECK (loai_hinh IN ('TNHH MTV', 'TNHH', 'DNTN', 'CP', 'Hộ kinh doanh')),
-    ma_nganh TEXT NOT NULL,
+    loai_hinh TEXT NOT NULL DEFAULT '' CHECK (loai_hinh = '' OR loai_hinh IN ('TNHH MTV', 'TNHH', 'DNTN', 'CP', 'Hộ kinh doanh')),
+    ma_nganh TEXT NOT NULL DEFAULT '',
     nganh TEXT NOT NULL DEFAULT '',
     tinh_thanh TEXT NOT NULL DEFAULT '',
-    nam_thanh_lap INTEGER NOT NULL DEFAULT 0,
-    so_nam_hoat_dong INTEGER NOT NULL CHECK (so_nam_hoat_dong >= 0),
-    so_thang_hoat_dong INTEGER NOT NULL CHECK (so_thang_hoat_dong >= 0),
-    so_nhan_su INTEGER NOT NULL DEFAULT 0 CHECK (so_nhan_su >= 0),
-    co_hoa_don_dien_tu INTEGER NOT NULL CHECK (co_hoa_don_dien_tu IN (0, 1))
+    nam_thanh_lap INTEGER DEFAULT NULL,
+    so_nam_hoat_dong INTEGER DEFAULT NULL CHECK (so_nam_hoat_dong IS NULL OR so_nam_hoat_dong >= 0),
+    so_thang_hoat_dong INTEGER DEFAULT NULL CHECK (so_thang_hoat_dong IS NULL OR so_thang_hoat_dong >= 0),
+    so_nhan_su INTEGER DEFAULT NULL CHECK (so_nhan_su IS NULL OR so_nhan_su >= 0),
+    co_hoa_don_dien_tu INTEGER DEFAULT NULL CHECK (co_hoa_don_dien_tu IS NULL OR co_hoa_don_dien_tu IN (0, 1)),
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
--- 2. Kỳ đánh giá & sức khỏe tài chính - thanh khoản (gắn với kỳ đánh giá case_id)
+-- 2. Tài khoản đăng nhập của doanh nghiệp trên App (1-1 với sme_id)
+CREATE TABLE IF NOT EXISTS sme_accounts (
+    account_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE CHECK (length(trim(username)) > 0),
+    password_hash TEXT NOT NULL,
+    sme_id TEXT NOT NULL UNIQUE REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    is_demo INTEGER NOT NULL DEFAULT 0 CHECK (is_demo IN (0, 1)),
+    created_at TEXT NOT NULL,
+    last_login_at TEXT NOT NULL DEFAULT ''
+);
+
+-- 3. Phiên đăng nhập (dùng chung cho Web App và xác thực khi AI Agent hỗ trợ cập nhật hồ sơ)
+CREATE TABLE IF NOT EXISTS sme_sessions (
+    session_token TEXT PRIMARY KEY,
+    sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+);
+
+-- 4. Kỳ đánh giá & sức khỏe tài chính - thanh khoản (có thể để trống khi mới tạo tài khoản)
 CREATE TABLE IF NOT EXISTS sme_financial_assessments (
     case_id TEXT PRIMARY KEY CHECK (length(trim(case_id)) > 0),
     sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
-    ngay_danh_gia TEXT NOT NULL,
-    pham_vi_tu_van TEXT NOT NULL CHECK (pham_vi_tu_van IN ('thi_truong', 'chi_vpbank')),
-    doanh_thu_12_thang_vnd INTEGER NOT NULL CHECK (doanh_thu_12_thang_vnd >= 0),
-    loi_nhuan_gop_pct TEXT NOT NULL,
-    chi_phi_van_hanh_tren_doanh_thu TEXT NOT NULL,
-    chi_phi_van_hanh_thang_vnd INTEGER NOT NULL CHECK (chi_phi_van_hanh_thang_vnd >= 0),
-    ngan_sach_doanh_thu_thang_vnd INTEGER NOT NULL DEFAULT 0,
-    tien_kha_dung_vnd INTEGER NOT NULL,
-    so_du_so_sach_vnd INTEGER NOT NULL DEFAULT 0,
-    so_ngay_co_the_tu_xoay INTEGER NOT NULL CHECK (so_ngay_co_the_tu_xoay >= 0),
+    ngay_danh_gia TEXT NOT NULL DEFAULT '',
+    pham_vi_tu_van TEXT NOT NULL DEFAULT '' CHECK (pham_vi_tu_van = '' OR pham_vi_tu_van IN ('thi_truong', 'chi_vpbank')),
+    doanh_thu_12_thang_vnd INTEGER DEFAULT NULL CHECK (doanh_thu_12_thang_vnd IS NULL OR doanh_thu_12_thang_vnd >= 0),
+    loi_nhuan_gop_pct TEXT NOT NULL DEFAULT '',
+    chi_phi_van_hanh_tren_doanh_thu TEXT NOT NULL DEFAULT '',
+    chi_phi_van_hanh_thang_vnd INTEGER DEFAULT NULL CHECK (chi_phi_van_hanh_thang_vnd IS NULL OR chi_phi_van_hanh_thang_vnd >= 0),
+    ngan_sach_doanh_thu_thang_vnd INTEGER DEFAULT NULL CHECK (ngan_sach_doanh_thu_thang_vnd IS NULL OR ngan_sach_doanh_thu_thang_vnd >= 0),
+    tien_kha_dung_vnd INTEGER DEFAULT NULL,
+    so_du_so_sach_vnd INTEGER DEFAULT NULL,
+    so_ngay_co_the_tu_xoay INTEGER DEFAULT NULL CHECK (so_ngay_co_the_tu_xoay IS NULL OR so_ngay_co_the_tu_xoay >= 0),
     ngay_chi_trong_yeu TEXT NOT NULL DEFAULT '',
     ngay_thu_vu_du_kien TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
     CHECK (case_id = sme_id)
 );
 
--- 3. Quan hệ tín dụng, CIC, tài sản bảo đảm & tổng nguồn tài trợ đối ứng
+-- 5. Quan hệ tín dụng, CIC, tài sản bảo đảm & tổng nguồn tài trợ đối ứng
 CREATE TABLE IF NOT EXISTS sme_credit_collateral (
     case_id TEXT PRIMARY KEY REFERENCES sme_financial_assessments(case_id) ON DELETE CASCADE,
     sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
-    nhom_no_cic INTEGER NOT NULL CHECK (nhom_no_cic BETWEEN 1 AND 5),
-    no_qua_han INTEGER NOT NULL CHECK (no_qua_han IN (0, 1)),
+    nhom_no_cic INTEGER DEFAULT NULL CHECK (nhom_no_cic IS NULL OR nhom_no_cic BETWEEN 1 AND 5),
+    no_qua_han INTEGER DEFAULT NULL CHECK (no_qua_han IS NULL OR no_qua_han IN (0, 1)),
     ngan_hang_chinh TEXT NOT NULL DEFAULT '',
-    du_no_hien_huu_vnd INTEGER NOT NULL DEFAULT 0,
-    han_muc_tong_vnd INTEGER NOT NULL DEFAULT 0,
-    han_muc_chua_dung_vnd INTEGER NOT NULL CHECK (han_muc_chua_dung_vnd >= 0),
-    lai_suat_han_muc_hien_huu TEXT NOT NULL,
-    loai_tsbd TEXT NOT NULL CHECK (loai_tsbd IN ('khong', 'bat_dong_san', 'may_moc', 'so_tiet_kiem', 'hang_ton', 'dat_nong_nghiep', 'kho_nong_san')),
-    gia_tri_tsbd_vnd INTEGER NOT NULL CHECK (gia_tri_tsbd_vnd >= 0),
-    cong_no_xac_nhan_vnd INTEGER NOT NULL CHECK (cong_no_xac_nhan_vnd >= 0),
-    doanh_thu_san_cho_ve_vnd INTEGER NOT NULL CHECK (doanh_thu_san_cho_ve_vnd >= 0),
-    chi_phi_don_hang_vnd INTEGER NOT NULL CHECK (chi_phi_don_hang_vnd >= 0),
-    chung_tu_xuat_vnd INTEGER NOT NULL CHECK (chung_tu_xuat_vnd >= 0),
-    co_chuong_trinh_chuoi INTEGER NOT NULL CHECK (co_chuong_trinh_chuoi IN (0, 1)),
-    co_bo_chung_tu_xuat INTEGER NOT NULL CHECK (co_bo_chung_tu_xuat IN (0, 1)),
-    CHECK ((loai_tsbd = 'khong' AND gia_tri_tsbd_vnd = 0) OR (loai_tsbd <> 'khong' AND gia_tri_tsbd_vnd > 0))
+    du_no_hien_huu_vnd INTEGER DEFAULT NULL CHECK (du_no_hien_huu_vnd IS NULL OR du_no_hien_huu_vnd >= 0),
+    han_muc_tong_vnd INTEGER DEFAULT NULL CHECK (han_muc_tong_vnd IS NULL OR han_muc_tong_vnd >= 0),
+    han_muc_chua_dung_vnd INTEGER DEFAULT NULL CHECK (han_muc_chua_dung_vnd IS NULL OR han_muc_chua_dung_vnd >= 0),
+    lai_suat_han_muc_hien_huu TEXT NOT NULL DEFAULT '',
+    loai_tsbd TEXT NOT NULL DEFAULT '' CHECK (
+        loai_tsbd = '' OR loai_tsbd IN ('khong', 'bat_dong_san', 'may_moc', 'so_tiet_kiem', 'hang_ton', 'dat_nong_nghiep', 'kho_nong_san')
+    ),
+    gia_tri_tsbd_vnd INTEGER DEFAULT NULL CHECK (gia_tri_tsbd_vnd IS NULL OR gia_tri_tsbd_vnd >= 0),
+    cong_no_xac_nhan_vnd INTEGER DEFAULT NULL CHECK (cong_no_xac_nhan_vnd IS NULL OR cong_no_xac_nhan_vnd >= 0),
+    doanh_thu_san_cho_ve_vnd INTEGER DEFAULT NULL CHECK (doanh_thu_san_cho_ve_vnd IS NULL OR doanh_thu_san_cho_ve_vnd >= 0),
+    chi_phi_don_hang_vnd INTEGER DEFAULT NULL CHECK (chi_phi_don_hang_vnd IS NULL OR chi_phi_don_hang_vnd >= 0),
+    chung_tu_xuat_vnd INTEGER DEFAULT NULL CHECK (chung_tu_xuat_vnd IS NULL OR chung_tu_xuat_vnd >= 0),
+    co_chuong_trinh_chuoi INTEGER DEFAULT NULL CHECK (co_chuong_trinh_chuoi IS NULL OR co_chuong_trinh_chuoi IN (0, 1)),
+    co_bo_chung_tu_xuat INTEGER DEFAULT NULL CHECK (co_bo_chung_tu_xuat IS NULL OR co_bo_chung_tu_xuat IN (0, 1)),
+    updated_at TEXT NOT NULL DEFAULT '',
+    CHECK (
+        loai_tsbd = ''
+        OR gia_tri_tsbd_vnd IS NULL
+        OR (loai_tsbd = 'khong' AND gia_tri_tsbd_vnd = 0)
+        OR (loai_tsbd <> 'khong' AND gia_tri_tsbd_vnd > 0)
+    )
 );
 
--- 4. Dự báo dòng tiền 26 tuần của doanh nghiệp
+-- 6. Dự báo dòng tiền 26 tuần của doanh nghiệp
 CREATE TABLE IF NOT EXISTS weekly_cashflow_forecasts (
     sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
     tuan INTEGER NOT NULL CHECK (tuan BETWEEN 1 AND 26),
@@ -74,7 +105,7 @@ CREATE TABLE IF NOT EXISTS weekly_cashflow_forecasts (
     PRIMARY KEY (sme_id, tuan)
 );
 
--- 5. Công nợ phải thu chi tiết (Hóa đơn bán hàng)
+-- 7. Công nợ phải thu chi tiết (Hóa đơn bán hàng)
 CREATE TABLE IF NOT EXISTS accounts_receivable (
     invoice_id TEXT PRIMARY KEY CHECK (length(trim(invoice_id)) > 0),
     sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
@@ -84,9 +115,9 @@ CREATE TABLE IF NOT EXISTS accounts_receivable (
     ngay_hoa_don TEXT NOT NULL DEFAULT '',
     han_thanh_toan TEXT NOT NULL DEFAULT '',
     ngay_thu_du_kien TEXT NOT NULL DEFAULT '',
-    gia_tri_vnd INTEGER NOT NULL DEFAULT 0,
-    da_thu_vnd INTEGER NOT NULL DEFAULT 0,
-    con_lai_vnd INTEGER NOT NULL DEFAULT 0,
+    gia_tri_vnd INTEGER NOT NULL DEFAULT 0 CHECK (gia_tri_vnd >= 0),
+    da_thu_vnd INTEGER NOT NULL DEFAULT 0 CHECK (da_thu_vnd >= 0),
+    con_lai_vnd INTEGER NOT NULL DEFAULT 0 CHECK (con_lai_vnd >= 0),
     trang_thai TEXT NOT NULL DEFAULT '',
     xac_nhan_cong_no INTEGER NOT NULL DEFAULT 0 CHECK (xac_nhan_cong_no IN (0, 1)),
     ngoai_te TEXT NOT NULL DEFAULT 'VND',
@@ -95,7 +126,7 @@ CREATE TABLE IF NOT EXISTS accounts_receivable (
     ty_gia_quy_doi TEXT NOT NULL DEFAULT ''
 );
 
--- 6. Đơn hàng / Hợp đồng bán đã ký chưa giao
+-- 8. Đơn hàng / Hợp đồng bán đã ký chưa giao
 CREATE TABLE IF NOT EXISTS sales_orders (
     order_id TEXT PRIMARY KEY CHECK (length(trim(order_id)) > 0),
     sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
@@ -104,16 +135,16 @@ CREATE TABLE IF NOT EXISTS sales_orders (
     ngay_ky TEXT NOT NULL DEFAULT '',
     ngay_giao_du_kien TEXT NOT NULL DEFAULT '',
     ngay_thu_tien_du_kien TEXT NOT NULL DEFAULT '',
-    gia_tri_hop_dong_vnd INTEGER NOT NULL DEFAULT 0,
-    chi_phi_thuc_hien_vnd INTEGER NOT NULL DEFAULT 0,
-    da_tam_ung_vnd INTEGER NOT NULL DEFAULT 0,
-    trang_thai TEXT NOT NULL DEFAULT '',
+    gia_tri_hop_dong_vnd INTEGER NOT NULL DEFAULT 0 CHECK (gia_tri_hop_dong_vnd >= 0),
+    chi_phi_thuc_hien_vnd INTEGER NOT NULL DEFAULT 0 CHECK (chi_phi_thuc_hien_vnd >= 0),
+    da_tam_ung_vnd INTEGER NOT NULL DEFAULT 0 CHECK (da_tam_ung_vnd >= 0),
+    trang_thai TEXT NOT NULL DEFAULT 'da_ky_chua_giao',
     ngoai_te TEXT NOT NULL DEFAULT 'VND',
     ty_gia_quy_doi TEXT NOT NULL DEFAULT '',
     la_nguon_tai_tro_don_hang INTEGER NOT NULL DEFAULT 0 CHECK (la_nguon_tai_tro_don_hang IN (0, 1))
 );
 
--- 7. Danh mục hồ sơ pháp lý / tín dụng chung của doanh nghiệp
+-- 9. Danh mục hồ sơ pháp lý / tín dụng chung của doanh nghiệp
 CREATE TABLE IF NOT EXISTS credit_file_items (
     sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
     ma_ho_so TEXT NOT NULL CHECK (length(trim(ma_ho_so)) > 0),
@@ -122,7 +153,7 @@ CREATE TABLE IF NOT EXISTS credit_file_items (
     PRIMARY KEY (sme_id, ma_ho_so)
 );
 
--- 8. Danh mục sản phẩm tài trợ chuẩn (dùng chung cho toàn hệ thống)
+-- 10. Danh mục sản phẩm tài trợ chuẩn (dùng chung cho toàn hệ thống)
 CREATE TABLE IF NOT EXISTS financing_products (
     ma_san_pham TEXT PRIMARY KEY CHECK (length(trim(ma_san_pham)) > 0),
     nha_cung_cap TEXT NOT NULL,
@@ -153,18 +184,20 @@ CREATE TABLE IF NOT EXISTS financing_products (
     bieu_phi TEXT NOT NULL DEFAULT ''
 );
 
--- 9. Lịch sử kết quả đánh giá của từng doanh nghiệp (phục vụ AI Agent / UI tra cứu)
+-- 11. Lịch sử kết quả đánh giá của từng doanh nghiệp (phục vụ AI Agent / UI tra cứu)
 CREATE TABLE IF NOT EXISTS case_analysis_runs (
     run_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    case_id TEXT NOT NULL REFERENCES sme_financial_assessments(case_id) ON DELETE CASCADE,
+    case_id TEXT NOT NULL,
     sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
     analyzed_at TEXT NOT NULL,
     quyet_dinh_so_bo TEXT NOT NULL,
     san_pham_de_xuat TEXT NOT NULL DEFAULT '',
-    nhu_cau_von_btc_vnd INTEGER NOT NULL,
+    nhu_cau_von_btc_vnd INTEGER NOT NULL DEFAULT 0,
     result_json TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_accounts_sme ON sme_accounts(sme_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_sme ON sme_sessions(sme_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_fin_assess_sme ON sme_financial_assessments(sme_id);
 CREATE INDEX IF NOT EXISTS idx_credit_coll_sme ON sme_credit_collateral(sme_id);
 CREATE INDEX IF NOT EXISTS idx_weekly_cf_sme ON weekly_cashflow_forecasts(sme_id);

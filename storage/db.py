@@ -1,12 +1,15 @@
-"""SQLite storage layer dividing SME evaluation data into normalized domain tables."""
+"""SQLite storage, authentication, session, and sectional profile management for SME working capital."""
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import hmac
 import json
+import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +18,30 @@ ROOT_DIR = STORAGE_DIR.parent
 SCHEMA_PATH = STORAGE_DIR / 'schema.sql'
 DEFAULT_DB_PATH = STORAGE_DIR / 'working_capital.db'
 DEFAULT_DATA_DIR = ROOT_DIR / 'data'
+
+DEMO_SME_IDS = ('SME1091', 'SME0009', 'SME0007', 'SME0010', 'SME1350', 'SME0001')
+DEMO_DEFAULT_PASSWORD = 'demo123'
+
+STANDARD_CREDIT_DOCS = (
+    ('dk_kd', 'Giấy chứng nhận đăng ký doanh nghiệp'),
+    ('uy_quyen_cic', 'Giấy ủy quyền tra cứu CIC'),
+    ('to_khai_thue', 'Tờ khai thuế 12 tháng gần nhất'),
+    ('sao_ke', 'Sao kê tài khoản thanh toán 12 tháng'),
+    ('bctc', 'Báo cáo tài chính năm gần nhất và số liệu tạm'),
+)
+
+SECTOR_LABELS = {
+    'thuc_pham': 'Chế biến thực phẩm',
+    'duoc_phan_phoi': 'Phân phối dược phẩm',
+    'co_khi': 'Cơ khí chế tạo',
+    'nong_san': 'Nông sản và chế biến',
+    'det_may': 'Dệt may và phụ liệu',
+    'ban_le': 'Bán lẻ và thương mại',
+    'tmdt': 'Thương mại điện tử',
+    'xay_dung': 'Xây dựng và vật liệu',
+    'logistics': 'Vận tải và kho bãi',
+    'dich_vu': 'Dịch vụ doanh nghiệp',
+}
 
 PROFILE_COLS = (
     'sme_id', 'ten_doanh_nghiep', 'ma_so_thue_gia_lap', 'loai_hinh',
@@ -70,7 +97,7 @@ PRODUCT_COLS = (
     'lai_suat_thang_cong_khai', 'url_tham_chieu', 'ghi_chu_nguon', 'bieu_phi',
 )
 
-INT_COLS = {
+NULLABLE_SECTION_INT_COLS = {
     'nam_thanh_lap', 'so_nam_hoat_dong', 'so_thang_hoat_dong', 'so_nhan_su',
     'co_hoa_don_dien_tu', 'doanh_thu_12_thang_vnd', 'chi_phi_van_hanh_thang_vnd',
     'ngan_sach_doanh_thu_thang_vnd', 'tien_kha_dung_vnd', 'so_du_so_sach_vnd',
@@ -78,6 +105,9 @@ INT_COLS = {
     'han_muc_tong_vnd', 'han_muc_chua_dung_vnd', 'gia_tri_tsbd_vnd',
     'cong_no_xac_nhan_vnd', 'doanh_thu_san_cho_ve_vnd', 'chi_phi_don_hang_vnd',
     'chung_tu_xuat_vnd', 'co_chuong_trinh_chuoi', 'co_bo_chung_tu_xuat',
+}
+
+NON_NULL_INT_COLS = {
     'tuan', 'so_du_dau_vnd', 'thu_ky_vong_vnd', 'chi_ky_vong_vnd', 'so_du_cuoi_vnd',
     'gia_tri_vnd', 'da_thu_vnd', 'con_lai_vnd', 'xac_nhan_cong_no', 'bo_chung_tu_xuat',
     'gia_tri_hop_dong_vnd', 'chi_phi_thuc_hien_vnd', 'da_tam_ung_vnd',
@@ -86,6 +116,24 @@ INT_COLS = {
     'doanh_thu_toi_thieu_vnd', 'yeu_cau_chuong_trinh_scf',
     'so_thang_hoat_dong_toi_thieu',
 }
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def hash_password(password: str, salt: str | None = None) -> str:
+    salt_hex = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt_hex.encode('utf-8'), 120_000)
+    return f'pbkdf2_sha256${salt_hex}${dk.hex()}'
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    parts = stored_hash.split('$')
+    if len(parts) != 3 or parts[0] != 'pbkdf2_sha256':
+        return False
+    candidate = hash_password(password, salt=parts[1])
+    return hmac.compare_digest(candidate, stored_hash)
 
 
 @contextmanager
@@ -107,16 +155,21 @@ def _read_csv(path: Path) -> list[dict[str, str]]:
 
 
 def _coerce_tuple(record: dict[str, Any], cols: tuple[str, ...]) -> tuple[Any, ...]:
-    values = []
+    values: list[Any] = []
     for col in cols:
-        val = record.get(col, '')
-        if col in INT_COLS:
-            if val is None or val == '':
+        val = record.get(col, None)
+        if col in NULLABLE_SECTION_INT_COLS:
+            if val is None or (isinstance(val, str) and val.strip() == ''):
+                values.append(None)
+            else:
+                values.append(int(val))
+        elif col in NON_NULL_INT_COLS:
+            if val is None or (isinstance(val, str) and val.strip() == ''):
                 values.append(0)
             else:
                 values.append(int(val))
         else:
-            values.append('' if val is None else str(val))
+            values.append('' if val is None else str(val).strip())
     return tuple(values)
 
 
@@ -140,25 +193,40 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH, schema_path: Path | str = SCH
     return path
 
 
+def seed_products_only(
+    db_path: Path | str = DEFAULT_DB_PATH,
+    data_dir: Path | str = DEFAULT_DATA_DIR,
+) -> int:
+    """Ensure the 25 standard financing products exist in financing_products."""
+    path = init_db(db_path)
+    products_csv = Path(data_dir) / 'financing_products.csv'
+    if not products_csv.exists():
+        return 0
+    products = _read_csv(products_csv)
+    with connect(path) as conn:
+        with conn:
+            conn.executemany(
+                _insert_sql('financing_products', PRODUCT_COLS),
+                [_coerce_tuple(r, PRODUCT_COLS) for r in products],
+            )
+    return len(products)
+
+
 def seed_from_csv(
     db_path: Path | str = DEFAULT_DB_PATH,
     data_dir: Path | str = DEFAULT_DATA_DIR,
     reset: bool = True,
+    create_demo_accounts: bool = True,
 ) -> dict[str, int]:
-    """Populate the 8 input tables from the 6 standard CSV files in data/."""
-    path = init_db(db_path)
-    d = Path(data_dir)
-    cases = _read_csv(d / 'working_capital_cases.csv')
-    products = _read_csv(d / 'financing_products.csv')
-    weekly = _read_csv(d / 'weekly_cashflow_forecast.csv')
-    ar = _read_csv(d / 'accounts_receivable.csv')
-    orders = _read_csv(d / 'sales_orders.csv')
-    docs = _read_csv(d / 'credit_file_items.csv')
-
-    with connect(path) as conn:
-        with conn:
-            if reset:
+    """Populate tables from data/*.csv and create demo login accounts for sample SMEs."""
+    path = Path(db_path)
+    if reset and path.exists():
+        with connect(path) as conn:
+            with conn:
+                conn.execute('PRAGMA foreign_keys = OFF;')
                 for tbl in (
+                    'sme_sessions',
+                    'sme_accounts',
                     'case_analysis_runs',
                     'credit_file_items',
                     'sales_orders',
@@ -169,23 +237,36 @@ def seed_from_csv(
                     'sme_profiles',
                     'financing_products',
                 ):
-                    conn.execute(f'DELETE FROM {tbl}')
+                    conn.execute(f'DROP TABLE IF EXISTS {tbl}')
+                conn.execute('PRAGMA foreign_keys = ON;')
 
+    init_db(path)
+    d = Path(data_dir)
+    cases = _read_csv(d / 'working_capital_cases.csv')
+    products = _read_csv(d / 'financing_products.csv')
+    weekly = _read_csv(d / 'weekly_cashflow_forecast.csv')
+    ar = _read_csv(d / 'accounts_receivable.csv')
+    orders = _read_csv(d / 'sales_orders.csv')
+    docs = _read_csv(d / 'credit_file_items.csv')
+    now = _now_iso()
+
+    with connect(path) as conn:
+        with conn:
             conn.executemany(
                 _insert_sql('financing_products', PRODUCT_COLS),
                 [_coerce_tuple(r, PRODUCT_COLS) for r in products],
             )
             conn.executemany(
-                _insert_sql('sme_profiles', PROFILE_COLS),
-                [_coerce_tuple(r, PROFILE_COLS) for r in cases],
+                _insert_sql('sme_profiles', (*PROFILE_COLS, 'updated_at')),
+                [(*_coerce_tuple(r, PROFILE_COLS), now) for r in cases],
             )
             conn.executemany(
-                _insert_sql('sme_financial_assessments', ASSESSMENT_COLS),
-                [_coerce_tuple(r, ASSESSMENT_COLS) for r in cases],
+                _insert_sql('sme_financial_assessments', (*ASSESSMENT_COLS, 'updated_at')),
+                [(*_coerce_tuple(r, ASSESSMENT_COLS), now) for r in cases],
             )
             conn.executemany(
-                _insert_sql('sme_credit_collateral', CREDIT_COLLATERAL_COLS),
-                [_coerce_tuple(r, CREDIT_COLLATERAL_COLS) for r in cases],
+                _insert_sql('sme_credit_collateral', (*CREDIT_COLLATERAL_COLS, 'updated_at')),
+                [(*_coerce_tuple(r, CREDIT_COLLATERAL_COLS), now) for r in cases],
             )
             conn.executemany(
                 _insert_sql('weekly_cashflow_forecasts', WEEKLY_COLS),
@@ -204,12 +285,28 @@ def seed_from_csv(
                 [_coerce_tuple(r, DOC_COLS) for r in docs],
             )
 
+            if create_demo_accounts:
+                demo_pw_hash = hash_password(DEMO_DEFAULT_PASSWORD)
+                existing_ids = {r['sme_id'] for r in cases}
+                for demo_id in DEMO_SME_IDS:
+                    if demo_id in existing_ids:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO sme_accounts
+                            (username, password_hash, sme_id, is_demo, created_at, last_login_at)
+                            VALUES (?, ?, ?, 1, ?, '')
+                            """,
+                            (demo_id.lower(), demo_pw_hash, demo_id, now),
+                        )
+
     return get_table_counts(path)
 
 
 def get_table_counts(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, int]:
     tables = (
         'sme_profiles',
+        'sme_accounts',
+        'sme_sessions',
         'sme_financial_assessments',
         'sme_credit_collateral',
         'weekly_cashflow_forecasts',
@@ -231,35 +328,531 @@ def ensure_ready_db(
     data_dir: Path | str = DEFAULT_DATA_DIR,
     auto_seed: bool = True,
 ) -> Path:
-    """Ensure DB exists with schema; auto-seed from data/ CSVs if empty and auto_seed=True."""
+    """Ensure DB exists with full schema; seed products (and initial demo dataset if empty and auto_seed=True)."""
     path = Path(db_path)
+    if path.exists():
+        with connect(path) as conn:
+            has_accounts = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sme_accounts'"
+            ).fetchone()
+            col_names = {
+                r['name'] for r in conn.execute('PRAGMA table_info(sme_profiles)').fetchall()
+            }
+        if not has_accounts or 'updated_at' not in col_names:
+            if auto_seed and Path(data_dir).exists():
+                seed_from_csv(path, data_dir=data_dir, reset=True)
+                return path
     init_db(path)
     with connect(path) as conn:
         prod_count = conn.execute('SELECT COUNT(*) FROM financing_products').fetchone()[0]
         sme_count = conn.execute('SELECT COUNT(*) FROM sme_profiles').fetchone()[0]
-    if (prod_count == 0 or sme_count == 0) and auto_seed and Path(data_dir).exists():
-        seed_from_csv(path, data_dir=data_dir, reset=False)
+    if prod_count == 0 and Path(data_dir).exists():
+        if auto_seed and sme_count == 0:
+            seed_from_csv(path, data_dir=data_dir, reset=True)
+        else:
+            seed_products_only(path, data_dir=data_dir)
     return path
+
+
+def _next_sme_id(conn: sqlite3.Connection) -> str:
+    rows = conn.execute("SELECT sme_id FROM sme_profiles WHERE sme_id LIKE 'SME%'").fetchall()
+    max_num = 1350
+    for r in rows:
+        tail = r['sme_id'][3:]
+        if tail.isdigit():
+            max_num = max(max_num, int(tail))
+    return f'SME{max_num + 1:04d}'
+
+
+def register_sme_account(
+    username: str,
+    password: str,
+    ten_doanh_nghiep: str,
+    loai_hinh: str = '',
+    ma_nganh: str = '',
+    nganh: str = '',
+    ma_so_thue_gia_lap: str = '',
+    tinh_thanh: str = '',
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Register a brand-new SME account with an empty profile containing only basic business info."""
+    uname = str(username or '').strip().lower()
+    pw = str(password or '')
+    biz_name = str(ten_doanh_nghiep or '').strip()
+    if len(uname) < 3:
+        raise ValueError('Tên đăng nhập phải có ít nhất 3 ký tự.')
+    if len(pw) < 4:
+        raise ValueError('Mật khẩu phải có ít nhất 4 ký tự.')
+    if not biz_name:
+        raise ValueError('Vui lòng nhập Tên doanh nghiệp.')
+
+    ensure_ready_db(db_path=db_path)
+    now = _now_iso()
+    resolved_nganh = nganh.strip() or SECTOR_LABELS.get(ma_nganh.strip(), '')
+
+    with connect(db_path) as conn:
+        existing = conn.execute('SELECT 1 FROM sme_accounts WHERE username = ?', (uname,)).fetchone()
+        if existing:
+            raise ValueError(f'Tên đăng nhập "{uname}" đã tồn tại.')
+
+        sme_id = _next_sme_id(conn)
+        pw_hash = hash_password(pw)
+        token = secrets.token_urlsafe(32)
+        expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO sme_profiles (
+                    sme_id, ten_doanh_nghiep, ma_so_thue_gia_lap, loai_hinh,
+                    ma_nganh, nganh, tinh_thanh, nam_thanh_lap,
+                    so_nam_hoat_dong, so_thang_hoat_dong, so_nhan_su,
+                    co_hoa_don_dien_tu, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?)
+                """,
+                (
+                    sme_id,
+                    biz_name,
+                    ma_so_thue_gia_lap.strip(),
+                    loai_hinh.strip(),
+                    ma_nganh.strip(),
+                    resolved_nganh,
+                    tinh_thanh.strip(),
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO sme_accounts (username, password_hash, sme_id, is_demo, created_at, last_login_at)
+                VALUES (?, ?, ?, 0, ?, ?)
+                """,
+                (uname, pw_hash, sme_id, now, now),
+            )
+            conn.executemany(
+                'INSERT INTO credit_file_items (sme_id, ma_ho_so, ten_ho_so, trang_thai) VALUES (?, ?, ?, ?)',
+                [(sme_id, code, label, 'thieu') for code, label in STANDARD_CREDIT_DOCS],
+            )
+            conn.execute(
+                """
+                INSERT INTO sme_sessions (session_token, sme_id, username, created_at, expires_at, is_active)
+                VALUES (?, ?, ?, ?, ?, 1)
+                """,
+                (token, sme_id, uname, now, expires),
+            )
+
+    return {
+        'sme_id': sme_id,
+        'username': uname,
+        'ten_doanh_nghiep': biz_name,
+        'session_token': token,
+        'expires_at': expires,
+        'is_new_empty_profile': True,
+    }
+
+
+def login_sme_account(
+    username: str,
+    password: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Authenticate an SME account (username or demo sme_id) and create an active session."""
+    uname = str(username or '').strip().lower()
+    pw = str(password or '')
+    if not uname or not pw:
+        raise ValueError('Vui lòng nhập tên đăng nhập và mật khẩu.')
+
+    ensure_ready_db(db_path=db_path)
+    now = _now_iso()
+
+    with connect(db_path) as conn:
+        acc = conn.execute(
+            'SELECT * FROM sme_accounts WHERE lower(username) = ? OR lower(sme_id) = ?',
+            (uname, uname),
+        ).fetchone()
+        if not acc or not verify_password(pw, acc['password_hash']):
+            raise PermissionError('Sai tên đăng nhập hoặc mật khẩu.')
+
+        sme_id = acc['sme_id']
+        prof = conn.execute('SELECT ten_doanh_nghiep FROM sme_profiles WHERE sme_id = ?', (sme_id,)).fetchone()
+        token = secrets.token_urlsafe(32)
+        expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+
+        with conn:
+            conn.execute('UPDATE sme_accounts SET last_login_at = ? WHERE account_id = ?', (now, acc['account_id']))
+            conn.execute(
+                """
+                INSERT INTO sme_sessions (session_token, sme_id, username, created_at, expires_at, is_active)
+                VALUES (?, ?, ?, ?, ?, 1)
+                """,
+                (token, sme_id, acc['username'], now, expires),
+            )
+
+    return {
+        'sme_id': sme_id,
+        'username': acc['username'],
+        'ten_doanh_nghiep': prof['ten_doanh_nghiep'] if prof else sme_id,
+        'is_demo': int(acc['is_demo']),
+        'session_token': token,
+        'expires_at': expires,
+    }
+
+
+def verify_session(
+    session_token: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Validate an active session token and return the authenticated SME identity."""
+    tok = str(session_token or '').strip()
+    if not tok:
+        raise PermissionError('Chưa đăng nhập (thiếu session token).')
+    now = _now_iso()
+    with connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT s.session_token, s.sme_id, s.username, s.created_at, s.expires_at, p.ten_doanh_nghiep
+            FROM sme_sessions s
+            JOIN sme_profiles p ON p.sme_id = s.sme_id
+            WHERE s.session_token = ? AND s.is_active = 1 AND s.expires_at > ?
+            """,
+            (tok, now),
+        ).fetchone()
+    if not row:
+        raise PermissionError('Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.')
+    return dict(row)
+
+
+def get_active_sessions(
+    sme_id: str | None = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Return currently active login sessions (optionally filtered by sme_id) for conversational Agent verification."""
+    ensure_ready_db(db_path=db_path)
+    now = _now_iso()
+    sql = """
+        SELECT s.session_token, s.sme_id, s.username, s.created_at, s.expires_at, p.ten_doanh_nghiep
+        FROM sme_sessions s
+        JOIN sme_profiles p ON p.sme_id = s.sme_id
+        WHERE s.is_active = 1 AND s.expires_at > ?
+    """
+    params: list[Any] = [now]
+    if sme_id:
+        sql += ' AND s.sme_id = ?'
+        params.append(str(sme_id).strip())
+    sql += ' ORDER BY s.created_at DESC'
+    with connect(db_path) as conn:
+        return [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
+
+
+def logout_session(
+    session_token: str | None = None,
+    sme_id: str | None = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> int:
+    """Deactivate a specific session token or all sessions of an sme_id."""
+    with connect(db_path) as conn:
+        with conn:
+            if session_token:
+                cur = conn.execute(
+                    'UPDATE sme_sessions SET is_active = 0 WHERE session_token = ?',
+                    (session_token,),
+                )
+                return cur.rowcount
+            if sme_id:
+                cur = conn.execute(
+                    'UPDATE sme_sessions SET is_active = 0 WHERE sme_id = ?',
+                    (sme_id,),
+                )
+                return cur.rowcount
+    return 0
+
+
+def update_sme_profile_section(
+    sme_id: str,
+    data: dict[str, Any],
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Update basic & legal info in sme_profiles for an existing SME (merging provided fields)."""
+    sid = str(sme_id).strip()
+    now = _now_iso()
+    with connect(db_path) as conn:
+        cur = conn.execute('SELECT * FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone()
+        if not cur:
+            raise KeyError(f'Không tìm thấy doanh nghiệp "{sid}".')
+        merged = dict(cur)
+        for k in PROFILE_COLS:
+            if k != 'sme_id' and k in data:
+                merged[k] = data[k]
+        if merged.get('ma_nganh') and not merged.get('nganh'):
+            merged['nganh'] = SECTOR_LABELS.get(str(merged['ma_nganh']), '')
+        with conn:
+            conn.execute(
+                _insert_sql('sme_profiles', (*PROFILE_COLS, 'updated_at')),
+                (*_coerce_tuple(merged, PROFILE_COLS), now),
+            )
+        updated = conn.execute('SELECT * FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone()
+        return dict(updated)
+
+
+def update_financial_assessment_section(
+    sme_id: str,
+    data: dict[str, Any],
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Create or update sme_financial_assessments for an existing SME."""
+    sid = str(sme_id).strip()
+    now = _now_iso()
+    with connect(db_path) as conn:
+        if not conn.execute('SELECT 1 FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone():
+            raise KeyError(f'Không tìm thấy doanh nghiệp "{sid}".')
+        cur = conn.execute('SELECT * FROM sme_financial_assessments WHERE case_id = ?', (sid,)).fetchone()
+        merged = dict(cur) if cur else {'case_id': sid, 'sme_id': sid}
+        for k in ASSESSMENT_COLS:
+            if k not in ('case_id', 'sme_id') and k in data:
+                merged[k] = data[k]
+        if merged.get('tien_kha_dung_vnd') is not None and merged.get('so_du_so_sach_vnd') in (None, ''):
+            merged['so_du_so_sach_vnd'] = merged['tien_kha_dung_vnd']
+        with conn:
+            conn.execute(
+                _insert_sql('sme_financial_assessments', (*ASSESSMENT_COLS, 'updated_at')),
+                (*_coerce_tuple(merged, ASSESSMENT_COLS), now),
+            )
+        updated = conn.execute('SELECT * FROM sme_financial_assessments WHERE case_id = ?', (sid,)).fetchone()
+        return dict(updated)
+
+
+def update_credit_collateral_section(
+    sme_id: str,
+    data: dict[str, Any],
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Create or update sme_credit_collateral for an existing SME."""
+    sid = str(sme_id).strip()
+    now = _now_iso()
+    with connect(db_path) as conn:
+        if not conn.execute('SELECT 1 FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone():
+            raise KeyError(f'Không tìm thấy doanh nghiệp "{sid}".')
+        fin = conn.execute('SELECT 1 FROM sme_financial_assessments WHERE case_id = ?', (sid,)).fetchone()
+        cur = conn.execute('SELECT * FROM sme_credit_collateral WHERE case_id = ?', (sid,)).fetchone()
+        merged = dict(cur) if cur else {'case_id': sid, 'sme_id': sid}
+        for k in CREDIT_COLLATERAL_COLS:
+            if k not in ('case_id', 'sme_id') and k in data:
+                merged[k] = data[k]
+        if str(merged.get('loai_tsbd') or '').strip() == 'khong' and merged.get('gia_tri_tsbd_vnd') in (None, ''):
+            merged['gia_tri_tsbd_vnd'] = 0
+        with conn:
+            if not fin:
+                conn.execute(
+                    'INSERT INTO sme_financial_assessments (case_id, sme_id, updated_at) VALUES (?, ?, ?)',
+                    (sid, sid, now),
+                )
+            conn.execute(
+                _insert_sql('sme_credit_collateral', (*CREDIT_COLLATERAL_COLS, 'updated_at')),
+                (*_coerce_tuple(merged, CREDIT_COLLATERAL_COLS), now),
+            )
+        updated = conn.execute('SELECT * FROM sme_credit_collateral WHERE case_id = ?', (sid,)).fetchone()
+        return dict(updated)
+
+
+def build_weekly_cashflow_rows(
+    sme_id: str,
+    raw_rows: list[dict[str, Any]],
+    ngay_danh_gia: str = '',
+    opening_balance_vnd: int = 0,
+) -> list[dict[str, Any]]:
+    """Normalize weekly cashflow rows, computing week dates, windows, and running balances if omitted."""
+    start_anchor = date.fromisoformat(ngay_danh_gia) if ngay_danh_gia else None
+    sorted_rows = sorted(raw_rows, key=lambda r: int(r['tuan']))
+    bal = int(opening_balance_vnd or 0)
+    normalized: list[dict[str, Any]] = []
+    for r in sorted_rows:
+        wk = int(r['tuan'])
+        inflow = int(r.get('thu_ky_vong_vnd') or 0)
+        outflow = int(r.get('chi_ky_vong_vnd') or 0)
+        if start_anchor:
+            w_start = str(start_anchor + timedelta(days=7 * (wk - 1)))
+            w_end = str(start_anchor + timedelta(days=7 * (wk - 1) + 6))
+        else:
+            w_start = str(r.get('ngay_bat_dau') or '')
+            w_end = str(r.get('ngay_ket_thuc') or '')
+        cua_so = str(r.get('cua_so') or ('13_tuan_dau' if wk <= 13 else 'tuan_14_den_26'))
+        end_bal = bal + inflow - outflow
+        normalized.append(
+            {
+                'sme_id': sme_id,
+                'tuan': wk,
+                'cua_so': cua_so,
+                'ngay_bat_dau': w_start,
+                'ngay_ket_thuc': w_end,
+                'so_du_dau_vnd': bal,
+                'thu_ky_vong_vnd': inflow,
+                'chi_ky_vong_vnd': outflow,
+                'so_du_cuoi_vnd': end_bal,
+            }
+        )
+        bal = end_bal
+    return normalized
+
+
+def update_weekly_cashflow_section(
+    sme_id: str,
+    rows: list[dict[str, Any]],
+    recompute_dates_and_balances: bool = True,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Replace weekly cashflow forecast rows for an SME."""
+    sid = str(sme_id).strip()
+    with connect(db_path) as conn:
+        if not conn.execute('SELECT 1 FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone():
+            raise KeyError(f'Không tìm thấy doanh nghiệp "{sid}".')
+        fin = conn.execute('SELECT ngay_danh_gia, tien_kha_dung_vnd FROM sme_financial_assessments WHERE case_id = ?', (sid,)).fetchone()
+        prepared = rows
+        if recompute_dates_and_balances and rows:
+            anchor = fin['ngay_danh_gia'] if fin and fin['ngay_danh_gia'] else ''
+            opening = int(fin['tien_kha_dung_vnd']) if fin and fin['tien_kha_dung_vnd'] is not None else 0
+            needs_dates = any(not r.get('ngay_bat_dau') or not r.get('ngay_ket_thuc') for r in rows)
+            prepared = build_weekly_cashflow_rows(
+                sid,
+                rows,
+                ngay_danh_gia=anchor if (anchor and (needs_dates or anchor)) else '',
+                opening_balance_vnd=opening,
+            )
+        else:
+            for item in prepared:
+                item['sme_id'] = sid
+
+        with conn:
+            conn.execute('DELETE FROM weekly_cashflow_forecasts WHERE sme_id = ?', (sid,))
+            if prepared:
+                conn.executemany(
+                    _insert_sql('weekly_cashflow_forecasts', WEEKLY_COLS),
+                    [_coerce_tuple(r, WEEKLY_COLS) for r in prepared],
+                )
+        saved = conn.execute(
+            'SELECT * FROM weekly_cashflow_forecasts WHERE sme_id = ? ORDER BY tuan ASC', (sid,)
+        ).fetchall()
+        return [dict(r) for r in saved]
+
+
+def update_accounts_receivable_section(
+    sme_id: str,
+    rows: list[dict[str, Any]],
+    replace: bool = True,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Replace or upsert accounts receivable invoices for an SME."""
+    sid = str(sme_id).strip()
+    prepared = []
+    for idx, r in enumerate(rows, start=1):
+        item = dict(r)
+        item['sme_id'] = sid
+        if not item.get('invoice_id'):
+            item['invoice_id'] = f'AR-{sid}-{idx:04d}'
+        prepared.append(item)
+
+    with connect(db_path) as conn:
+        if not conn.execute('SELECT 1 FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone():
+            raise KeyError(f'Không tìm thấy doanh nghiệp "{sid}".')
+        with conn:
+            if replace:
+                conn.execute('DELETE FROM accounts_receivable WHERE sme_id = ?', (sid,))
+            if prepared:
+                conn.executemany(
+                    _insert_sql('accounts_receivable', AR_COLS),
+                    [_coerce_tuple(r, AR_COLS) for r in prepared],
+                )
+        saved = conn.execute(
+            'SELECT * FROM accounts_receivable WHERE sme_id = ? ORDER BY invoice_id ASC', (sid,)
+        ).fetchall()
+        return [dict(r) for r in saved]
+
+
+def update_sales_orders_section(
+    sme_id: str,
+    rows: list[dict[str, Any]],
+    replace: bool = True,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Replace or upsert sales orders for an SME."""
+    sid = str(sme_id).strip()
+    prepared = []
+    for idx, r in enumerate(rows, start=1):
+        item = dict(r)
+        item['sme_id'] = sid
+        if not item.get('order_id'):
+            item['order_id'] = f'DH-{sid}-{idx:02d}'
+        if not item.get('trang_thai'):
+            item['trang_thai'] = 'da_ky_chua_giao'
+        prepared.append(item)
+
+    with connect(db_path) as conn:
+        if not conn.execute('SELECT 1 FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone():
+            raise KeyError(f'Không tìm thấy doanh nghiệp "{sid}".')
+        with conn:
+            if replace:
+                conn.execute('DELETE FROM sales_orders WHERE sme_id = ?', (sid,))
+            if prepared:
+                conn.executemany(
+                    _insert_sql('sales_orders', ORDER_COLS),
+                    [_coerce_tuple(r, ORDER_COLS) for r in prepared],
+                )
+        saved = conn.execute(
+            'SELECT * FROM sales_orders WHERE sme_id = ? ORDER BY order_id ASC', (sid,)
+        ).fetchall()
+        return [dict(r) for r in saved]
+
+
+def update_credit_files_section(
+    sme_id: str,
+    items: list[dict[str, Any]],
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Update credit/legal document availability statuses for an SME."""
+    sid = str(sme_id).strip()
+    label_map = dict(STANDARD_CREDIT_DOCS)
+    prepared = []
+    for r in items:
+        code = str(r['ma_ho_so']).strip()
+        prepared.append(
+            {
+                'sme_id': sid,
+                'ma_ho_so': code,
+                'ten_ho_so': str(r.get('ten_ho_so') or label_map.get(code, code)),
+                'trang_thai': 'co_san' if str(r.get('trang_thai')).strip() == 'co_san' else 'thieu',
+            }
+        )
+
+    with connect(db_path) as conn:
+        if not conn.execute('SELECT 1 FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone():
+            raise KeyError(f'Không tìm thấy doanh nghiệp "{sid}".')
+        with conn:
+            if prepared:
+                conn.executemany(
+                    _insert_sql('credit_file_items', DOC_COLS),
+                    [_coerce_tuple(r, DOC_COLS) for r in prepared],
+                )
+        saved = conn.execute(
+            'SELECT * FROM credit_file_items WHERE sme_id = ? ORDER BY rowid ASC', (sid,)
+        ).fetchall()
+        return [dict(r) for r in saved]
 
 
 def upsert_sme_bundle(
     payload: dict[str, Any],
     db_path: Path | str = DEFAULT_DB_PATH,
 ) -> str:
-    """Insert or update all evaluation records of a single SME across the 7 SME tables.
-
-    Accepts either:
-    - Grouped format: keys 'sme_profile', 'financial_assessment', 'credit_collateral',
-      'weekly_cashflow', 'accounts_receivable', 'sales_orders', 'credit_file_items'
-    - Or flat format: key 'case' (all 40 case fields) plus child lists.
-    """
+    """Insert or update all evaluation records of a single SME across the 7 SME tables."""
     init_db(db_path)
+    now = _now_iso()
     if 'case' in payload:
         merged_case = dict(payload['case'])
+        has_fin = True
+        has_cred = True
     else:
         merged_case = {}
         for section in ('sme_profile', 'financial_assessment', 'credit_collateral'):
             merged_case.update(payload.get(section) or {})
+        has_fin = bool(payload.get('financial_assessment'))
+        has_cred = bool(payload.get('credit_collateral'))
 
     sme_id = str(merged_case.get('sme_id') or '').strip()
     if not sme_id:
@@ -277,15 +870,20 @@ def upsert_sme_bundle(
 
     with connect(db_path) as conn:
         with conn:
-            conn.execute(_insert_sql('sme_profiles', PROFILE_COLS), _coerce_tuple(merged_case, PROFILE_COLS))
             conn.execute(
-                _insert_sql('sme_financial_assessments', ASSESSMENT_COLS),
-                _coerce_tuple(merged_case, ASSESSMENT_COLS),
+                _insert_sql('sme_profiles', (*PROFILE_COLS, 'updated_at')),
+                (*_coerce_tuple(merged_case, PROFILE_COLS), now),
             )
-            conn.execute(
-                _insert_sql('sme_credit_collateral', CREDIT_COLLATERAL_COLS),
-                _coerce_tuple(merged_case, CREDIT_COLLATERAL_COLS),
-            )
+            if has_fin or has_cred:
+                conn.execute(
+                    _insert_sql('sme_financial_assessments', (*ASSESSMENT_COLS, 'updated_at')),
+                    (*_coerce_tuple(merged_case, ASSESSMENT_COLS), now),
+                )
+            if has_cred:
+                conn.execute(
+                    _insert_sql('sme_credit_collateral', (*CREDIT_COLLATERAL_COLS, 'updated_at')),
+                    (*_coerce_tuple(merged_case, CREDIT_COLLATERAL_COLS), now),
+                )
 
             conn.execute('DELETE FROM weekly_cashflow_forecasts WHERE sme_id = ?', (sme_id,))
             conn.execute('DELETE FROM accounts_receivable WHERE sme_id = ?', (sme_id,))
@@ -320,7 +918,7 @@ def load_sme_bundle(
     sme_id: str,
     db_path: Path | str = DEFAULT_DB_PATH,
 ) -> dict[str, Any]:
-    """Load all stored records of a single SME (by sme_id or case_id) and the product catalog."""
+    """Load all stored records of a single SME by sme_id (supports incomplete/partial profiles)."""
     key = str(sme_id).strip()
     if not key:
         raise ValueError('sme_id must not be empty')
@@ -329,20 +927,19 @@ def load_sme_bundle(
         profile_row = conn.execute(
             'SELECT * FROM sme_profiles WHERE sme_id = ?', (key,)
         ).fetchone()
-        assess_row = conn.execute(
-            'SELECT * FROM sme_financial_assessments WHERE sme_id = ? OR case_id = ? ORDER BY ngay_danh_gia DESC LIMIT 1',
-            (key, key),
-        ).fetchone()
-        if not profile_row or not assess_row:
+        if not profile_row:
             raise KeyError(f'Không tìm thấy hồ sơ doanh nghiệp "{key}" trong kho lưu trữ ({db_path}).')
 
         actual_sme_id = profile_row['sme_id']
-        case_id = assess_row['case_id']
-        credit_row = conn.execute(
-            'SELECT * FROM sme_credit_collateral WHERE case_id = ?', (case_id,)
+        assess_row = conn.execute(
+            'SELECT * FROM sme_financial_assessments WHERE sme_id = ? OR case_id = ? ORDER BY ngay_danh_gia DESC LIMIT 1',
+            (actual_sme_id, actual_sme_id),
         ).fetchone()
-        if not credit_row:
-            raise KeyError(f'Thiếu dữ liệu tín dụng & tài sản bảo đảm cho hồ sơ "{case_id}".')
+        case_id = assess_row['case_id'] if assess_row else actual_sme_id
+        credit_row = conn.execute(
+            'SELECT * FROM sme_credit_collateral WHERE case_id = ? OR sme_id = ? LIMIT 1',
+            (case_id, actual_sme_id),
+        ).fetchone()
 
         weekly_rows = conn.execute(
             'SELECT * FROM weekly_cashflow_forecasts WHERE sme_id = ? ORDER BY tuan ASC',
@@ -367,23 +964,33 @@ def load_sme_bundle(
     if not product_rows:
         raise RuntimeError('Bảng financing_products đang trống; cần nạp danh mục sản phẩm trước khi đánh giá.')
 
-    merged_case: dict[str, Any] = {}
-    merged_case.update(dict(profile_row))
-    merged_case.update(dict(assess_row))
-    merged_case.update(dict(credit_row))
+    prof_dict = dict(profile_row)
+    assess_dict = dict(assess_row) if assess_row else {}
+    credit_dict = dict(credit_row) if credit_row else {}
+
+    merged_case: dict[str, Any] = {'case_id': case_id, 'sme_id': actual_sme_id}
+    for col in PROFILE_COLS:
+        merged_case[col] = prof_dict.get(col)
+    for col in ASSESSMENT_COLS:
+        if col not in ('case_id', 'sme_id'):
+            merged_case[col] = assess_dict.get(col)
+    for col in CREDIT_COLLATERAL_COLS:
+        if col not in ('case_id', 'sme_id'):
+            merged_case[col] = credit_dict.get(col)
 
     return {
         'sme_id': actual_sme_id,
         'case_id': case_id,
         'tables': {
-            'sme_profile': dict(profile_row),
-            'financial_assessment': dict(assess_row),
-            'credit_collateral': dict(credit_row),
+            'sme_profile': prof_dict,
+            'financial_assessment': assess_dict,
+            'credit_collateral': credit_dict,
             'weekly_cashflow_forecasts': [dict(r) for r in weekly_rows],
             'accounts_receivable': [dict(r) for r in ar_rows],
             'sales_orders': [dict(r) for r in order_rows],
             'credit_file_items': [dict(r) for r in doc_rows],
         },
+        'raw_merged_case': merged_case,
         'engine_inputs': {
             'case': _to_engine_dict(merged_case),
             'weekly': [_to_engine_dict(r) for r in weekly_rows],
@@ -434,7 +1041,7 @@ def list_sme_ids(db_path: Path | str = DEFAULT_DB_PATH, limit: int | None = None
 def save_analysis_run(result: dict[str, Any], db_path: Path | str = DEFAULT_DB_PATH) -> int:
     """Persist a single-SME evaluation snapshot into case_analysis_runs and return run_id."""
     rec = result['recommendation_draft']
-    analyzed_at = result.get('analyzed_at') or datetime.now(timezone.utc).isoformat()
+    analyzed_at = result.get('analyzed_at') or _now_iso()
     payload_json = json.dumps(result, ensure_ascii=False)
     with connect(db_path) as conn:
         with conn:
@@ -450,8 +1057,8 @@ def save_analysis_run(result: dict[str, Any], db_path: Path | str = DEFAULT_DB_P
                     result['sme_id'],
                     analyzed_at,
                     rec['quyet_dinh_so_bo'],
-                    rec['san_pham_de_xuat'],
-                    int(rec['nhu_cau_von_btc_vnd']),
+                    rec.get('san_pham_de_xuat') or '',
+                    int(rec.get('nhu_cau_von_btc_vnd') or 0),
                     payload_json,
                 ),
             )
@@ -472,7 +1079,7 @@ def _cli() -> None:
     parser.add_argument('--db', default=str(DEFAULT_DB_PATH), help='Đường dẫn file SQLite DB.')
     parser.add_argument('--data-dir', default=str(DEFAULT_DATA_DIR), help='Thư mục chứa 6 file CSV nguồn.')
     parser.add_argument('--init', action='store_true', help='Khởi tạo bảng theo schema.sql.')
-    parser.add_argument('--seed', action='store_true', help='Nạp dữ liệu từ thư mục CSV vào các bảng.')
+    parser.add_argument('--seed', action='store_true', help='Nạp dữ liệu từ thư mục CSV vào các bảng và tạo tài khoản demo.')
     parser.add_argument('--stats', action='store_true', help='Hiển thị số lượng bản ghi của từng bảng.')
     args = parser.parse_args()
 

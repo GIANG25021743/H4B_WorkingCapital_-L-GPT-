@@ -18,7 +18,19 @@ def verify_case(result: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
         checks.append({'test': name, 'passed': bool(ok)})
 
     sid = result['sme_id']
+    mode = result.get('analysis_mode', 'FULL_EVALUATION')
     s = result['cashflow_forecast']['summary']
+    r = result['recommendation_draft']
+
+    if mode != 'FULL_EVALUATION':
+        check('case identity consistent', sid == result['case_id'] == r['case_id'])
+        check('incomplete profile never recommends loan', not r.get('san_pham_de_xuat'))
+        check(
+            'incomplete profile never approves or publishes',
+            n(r, 'loan_approved') == 0 and n(r, 'customer_visible') == 0 and n(r, 'can_rm_xac_minh') == 1,
+        )
+        return all(x['passed'] for x in checks), checks
+
     w = result['cashflow_forecast'].get('weekly_26')
     elig_in = (
         result['eligibility']['eligible_products']
