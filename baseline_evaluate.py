@@ -1,9 +1,21 @@
-"""Optional indicative evaluation, separate from binding eligibility. Not approval."""
+"""Optional indicative evaluation, separate from binding eligibility. Supports direct lookup by sme_id from SQLite."""
+import argparse, json, sys
 from engine import *
 from decimal import ROUND_HALF_UP
 
 GROUP={'han_muc_san_co':'su_dung_han_muc_san_co','thau_chi':'thau_chi','vay_von_luu_dong':'vay_von_luu_dong','bao_thanh_toan':'bao_thanh_toan','tai_tro_don_hang':'tai_tro_don_hang','tai_tro_chuoi':'tai_tro_chuoi_cung_ung','xuat_khau':'chiet_khau_chung_tu_xuat_khau','nong_nghiep':'vay_thoi_vu_nong_nghiep','tmdt':'ung_von_san_tmdt','fintech':'vay_nong_fintech'}
-def evaluate(c,p,s,w,ar,orders):
+
+def evaluate(c,p,s=None,w=None,ar=None,orders=None,db_path=DEFAULT_DB_PATH):
+    """Compute baseline indicative limit, cost, and score for 1 SME (dict or sme_id) and 1 product (dict or ma_san_pham)."""
+    if isinstance(c,str) or any(x is None for x in (s,w,ar,orders)):
+        sid=c if isinstance(c,str) else c['sme_id']
+        inp=get_sme_bundle(sid,db_path=db_path)['engine_inputs']
+        if isinstance(c,str): c=inp['case']
+        if ar is None: ar=inp['accounts_receivable']
+        if orders is None: orders=inp['sales_orders']
+        if s is None or w is None: s,w=forecast(c,inp['weekly'])
+    if isinstance(p,str): p=get_product(p,db_path=db_path)
+
     src=p['nguon_tai_san']; pid=p['ma_san_pham']; need=s['nhu_cau_von_btc_vnd']; now=day(c['ngay_danh_gia']); horizon=day(w[-1]['ngay_ket_thuc']); critical=day(c['ngay_chi_trong_yeu']) if c['ngay_chi_trong_yeu'] else day(w[(s['tuan_thung_muc_an_toan_dau_tien'] or 1)-1]['ngay_bat_dau']); lead=n(p,'so_ngay_giai_ngan'); disb=now+timedelta(days=lead)
     val=source_value(c,p); cap=n(p,'han_muc_toi_da_vnd')
     if pid=='P-VPB-REV' and c['loai_tsbd'] not in HARD|{'hang_ton'}: cap=min(cap,2_000_000_000)
@@ -46,3 +58,20 @@ def evaluate(c,p,s,w,ar,orders):
     if not repayment or repayment<disb: rejected.append('chua_xac_dinh_ngay_tra_no')
     return dict(case_id=c['case_id'],ma_san_pham=pid,nha_cung_cap=p['nha_cung_cap'],nhom=p['nhom'],nguon_tai_san=src,gia_tri_nguon_vnd=val if val is not None else '',nhu_cau_vnd=need,so_tien_tai_tro_vnd=amount,ty_le_dap_ung=round(coverage,6),lai_suat_nam=str(rate),phi_pct=p['phi_khoan_vay_pct'],co_so_lai_suat=p['co_so_lai_suat'],chi_phi_uoc_tinh_vnd=cost,so_ngay_su_dung_von=days,ky_han_toi_da_ngay=maxdays,ngay_giai_ngan_gia_dinh=str(disb),ngay_chi_dung_de_tinh=str(critical),kip_tien_do=int(timely),nguon_tra_no_tham_chieu=ref,loai_nguon_tra_no=source_kind,ngay_tra_no_tham_chieu=str(repayment or ''),ghi_chu=note,diem=round(max(0,score),4),dat_danh_gia_so_bo=int(not rejected),ly_do_loai_danh_gia='|'.join(rejected),can_rm_xac_minh=1)
 
+def evaluate_sme_baseline(sme_id, db_path=DEFAULT_DB_PATH):
+    """Fetch 1 SME by sme_id from SQLite and compute baseline evaluation for all Appendix-A-eligible products."""
+    inp=get_sme_bundle(sme_id,db_path=db_path)['engine_inputs']
+    c=inp['case']; s,w=forecast(c,inp['weekly'])
+    results=[evaluate(c,p,s,w,inp['accounts_receivable'],inp['sales_orders']) for p in inp['products'] if not eligibility(c,p)]
+    results.sort(key=lambda x:(-x['diem'],x['chi_phi_uoc_tinh_vnd'],x['ngay_giai_ngan_gia_dinh'],x['ma_san_pham']))
+    return results
+
+if __name__=='__main__':
+    if hasattr(sys.stdout,'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
+    parser=argparse.ArgumentParser(description='Chấm điểm cơ sở các sản phẩm tài trợ cho 1 doanh nghiệp qua sme_id từ Database.')
+    parser.add_argument('sme_id',help='Mã doanh nghiệp (sme_id) trong kho lưu trữ SQLite.')
+    parser.add_argument('--product',help='Mã sản phẩm cụ thể (nếu bỏ trống sẽ chấm tất cả sản phẩm đạt Phụ lục A).')
+    parser.add_argument('--db',default=str(DEFAULT_DB_PATH),help='Đường dẫn file SQLite DB.')
+    args=parser.parse_args()
+    out=evaluate(args.sme_id,args.product,db_path=args.db) if args.product else evaluate_sme_baseline(args.sme_id,db_path=args.db)
+    print(json.dumps(out,ensure_ascii=False,indent=2))

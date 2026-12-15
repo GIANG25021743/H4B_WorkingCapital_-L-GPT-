@@ -1,4 +1,5 @@
-"""Conservative, explicitly hypothetical financing safety gates. No transactions or approval."""
+"""Conservative, explicitly hypothetical financing safety gates backed by SQLite via sme_id. No transactions or approval."""
+import argparse, json, sys
 from engine import *
 from decimal import ROUND_HALF_UP
 from baseline_evaluate import evaluate as baseline
@@ -81,7 +82,18 @@ def source_pool(c,p,ar,orders,disb,repay,ref,w):
             selected.append((id,d,v)); capacity[k]-=v; seen.add(id)
     return selected
 
-def evaluate_safe(c,p,s,w,ar,orders,docs):
+def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAULT_DB_PATH):
+    """Run guarded safety gates and 26-week base/stress simulations for 1 SME (dict or sme_id) and 1 product."""
+    if isinstance(c,str) or any(x is None for x in (s,w,ar,orders,docs)):
+        sid=c if isinstance(c,str) else c['sme_id']
+        inp=get_sme_bundle(sid,db_path=db_path)['engine_inputs']
+        if isinstance(c,str): c=inp['case']
+        if ar is None: ar=inp['accounts_receivable']
+        if orders is None: orders=inp['sales_orders']
+        if docs is None: docs=inp['credit_file_items']
+        if s is None or w is None: s,w=forecast(c,inp['weekly'])
+    if isinstance(p,str): p=get_product(p,db_path=db_path)
+
     if any(x.get('sme_id')!=c['sme_id'] for x in [*w,*ar,*orders,*docs]) or s['case_id']!=c['case_id']: raise ValueError('Cross-customer evaluation input')
     if eligibility(c,p): raise ValueError('Product not eligible under Appendix A')
     e=baseline(c,p,s,w,ar,orders); amount=e['so_tien_tai_tro_vnd']; cost=e['chi_phi_uoc_tinh_vnd']; buf=s['muc_an_toan_btc_vnd']; disb=day(e['ngay_giai_ngan_gia_dinh']); rep=e['ngay_tra_no_tham_chieu']; flags=[]; sim=[]; stress=[]; delay=[]; receipts=[]; total=amount+cost
@@ -116,3 +128,15 @@ def evaluate_safe(c,p,s,w,ar,orders,docs):
     if receipts: e['nguon_tra_no_tham_chieu']='|'.join(id for id,_,_ in receipts)
     else: e['nguon_tra_no_tham_chieu']=''
     return e,sim,stress,delay
+
+if __name__=='__main__':
+    if hasattr(sys.stdout,'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
+    parser=argparse.ArgumentParser(description='Đánh giá cổng an toàn và mô phỏng dòng tiền sau vay cho 1 doanh nghiệp qua sme_id từ Database.')
+    parser.add_argument('sme_id',help='Mã doanh nghiệp (sme_id) trong kho lưu trữ SQLite.')
+    parser.add_argument('ma_san_pham',help='Mã sản phẩm cần kiểm tra an toàn (ví dụ: P-VPB-FACT).')
+    parser.add_argument('--db',default=str(DEFAULT_DB_PATH),help='Đường dẫn file SQLite DB.')
+    parser.add_argument('--include-simulations',action='store_true',help='Hiển thị chi tiết 26 tuần mô phỏng.')
+    args=parser.parse_args()
+    row,base,stress,delay=evaluate_safe(args.sme_id,args.ma_san_pham,db_path=args.db)
+    payload={'evaluation':row,**({'simulations':{'base':base,'inflow_minus5_outflow_plus5':stress,'named_receipts_delay14':delay}} if args.include_simulations else {})}
+    print(json.dumps(payload,ensure_ascii=False,indent=2))

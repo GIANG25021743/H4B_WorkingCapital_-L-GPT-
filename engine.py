@@ -1,11 +1,14 @@
-"""Deterministic cashflow and Appendix A rule engine; no AI or credit approval."""
-import csv, json, math
+"""Deterministic cashflow and Appendix A rule engine backed by SQLite storage via sme_id; no AI or credit approval."""
+import argparse, csv, json, math, sys
 from collections import defaultdict, Counter
-from datetime import date,timedelta
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_EVEN
 from pathlib import Path
+from storage.db import DEFAULT_DB_PATH, ensure_ready_db, load_all_products, load_product, load_sme_bundle
+
 ROOT=Path(__file__).resolve().parent
 D=ROOT/'data'; O=ROOT/'outputs'; P=ROOT/'practice_set'
+
 def read(path):
     with open(path,encoding='utf-8-sig',newline='') as f: return list(csv.DictReader(f))
 def write(path,rows):
@@ -21,12 +24,30 @@ def groups(rows,key='sme_id'):
     d=defaultdict(list)
     for r in rows: d[r[key]].append(r)
     return d
+
+def get_sme_bundle(sme_id, db_path=DEFAULT_DB_PATH, auto_seed=True):
+    """Fetch all evaluation tables and engine-ready records of one business by sme_id from SQLite."""
+    ready=ensure_ready_db(db_path=db_path, data_dir=D, auto_seed=auto_seed)
+    return load_sme_bundle(sme_id=sme_id, db_path=ready)
+
+def get_product(ma_san_pham, db_path=DEFAULT_DB_PATH, auto_seed=True):
+    """Fetch a single financing product by ma_san_pham from SQLite."""
+    ready=ensure_ready_db(db_path=db_path, data_dir=D, auto_seed=auto_seed)
+    return load_product(ma_san_pham=ma_san_pham, db_path=ready)
+
+def get_all_products(db_path=DEFAULT_DB_PATH, auto_seed=True):
+    """Fetch all financing products from SQLite."""
+    ready=ensure_ready_db(db_path=db_path, data_dir=D, auto_seed=auto_seed)
+    return load_all_products(db_path=ready)
+
 HARD={'bat_dong_san','may_moc','so_tiet_kiem'}
 AGRI={'dat_nong_nghiep','kho_nong_san'}
+
 def in_scope(c,p):
     if c['pham_vi_tu_van']=='thi_truong': return p['pham_vi']=='thi_truong'
     if c['pham_vi_tu_van']=='chi_vpbank': return p['nha_cung_cap']=='VPBank'
     raise ValueError('Unknown advisory scope')
+
 def source_value(c,p):
     s=p['nguon_tai_san']; a=c['loai_tsbd']; v=n(c,'gia_tri_tsbd_vnd')
     mapping={'han_muc_hien_huu':'han_muc_chua_dung_vnd','khoan_phai_thu':'cong_no_xac_nhan_vnd','don_hang':'chi_phi_don_hang_vnd','chuoi_cung_ung':'cong_no_xac_nhan_vnd','chung_tu_xuat':'chung_tu_xuat_vnd','san_tmdt':'doanh_thu_san_cho_ve_vnd'}
@@ -38,6 +59,7 @@ def source_value(c,p):
     if s=='nong_san': return v if a in AGRI else 0
     if s in {'tin_chap','tin_chap_co_dieu_kien'}: return None
     raise ValueError(f'Unknown funding source: {s}')
+
 def validate_case(c):
     if not c.get('sme_id') or c.get('case_id')!=c['sme_id']: raise ValueError('Invalid case identity')
     if c['loai_hinh'] not in {'TNHH MTV','TNHH','DNTN','CP','Hộ kinh doanh'}: raise ValueError('Unknown business type')
@@ -66,8 +88,12 @@ def validate_product(p):
         if not v.is_finite() or not 0<=v<=1: raise ValueError(f'Invalid product ratio: {k}')
     if dec(p,'lai_suat_nam_toi_thieu')>dec(p,'lai_suat_nam_toi_da'): raise ValueError('Invalid rate range')
 
-def eligibility(c,p):
-    """Return every binding violation, ordered by Appendix A; never read practice labels."""
+def eligibility(c,p,db_path=DEFAULT_DB_PATH):
+    """Return every binding violation, ordered by Appendix A.
+    c may be a case dict or sme_id string (fetched from SQLite); p may be a product dict or ma_san_pham string.
+    """
+    if isinstance(c,str): c=get_sme_bundle(c,db_path=db_path)['engine_inputs']['case']
+    if isinstance(p,str): p=get_product(p,db_path=db_path)
     validate_case(c); validate_product(p)
     fail=[]
     def add(rule,msg): fail.append((rule,msg))
@@ -93,7 +119,16 @@ def eligibility(c,p):
     if id=='P-VPB-REV' and not (a in HARD|{'hang_ton'} or (n(c,'nhom_no_cic')==1 and n(c,'doanh_thu_12_thang_vnd')>=20_000_000_000)): add('R10','Chưa đủ điều kiện tín chấp hoặc chưa có tài sản cho vay tuần hoàn')
     return fail
 
-def forecast(c,rows):
+def forecast(c,rows=None,db_path=DEFAULT_DB_PATH):
+    """Compute 26-week cashflow balances and borrowing need for 1 SME.
+    c may be a case dict or sme_id string; if rows is None, weekly cashflows are loaded from SQLite by sme_id.
+    """
+    if isinstance(c,str):
+        inp=get_sme_bundle(c,db_path=db_path)['engine_inputs']
+        c=inp['case']
+        if rows is None: rows=inp['weekly']
+    elif rows is None:
+        rows=get_sme_bundle(c['sme_id'],db_path=db_path)['engine_inputs']['weekly']
     validate_case(c)
     if any(r.get('sme_id')!=c['sme_id'] for r in rows): raise ValueError('Cashflow customer ID mismatch')
     if any(n(r,k)<0 for r in rows for k in ('thu_ky_vong_vnd','chi_ky_vong_vnd')): raise ValueError('Negative inflow/outflow')
@@ -119,29 +154,50 @@ def forecast(c,rows):
     summary=dict(case_id=c['case_id'],sme_id=sid,ten_doanh_nghiep=c['ten_doanh_nghiep'],loai_hinh=c['loai_hinh'],ma_nganh=c['ma_nganh'],pham_vi_tu_van=c['pham_vi_tu_van'],tien_kha_dung_dau_ky_vnd=opening,so_du_thap_nhat_vnd=mn,tuan_so_du_thap_nhat=trough,tuan_am_dau_tien=neg[0] if neg else '',tuan_thung_muc_an_toan_dau_tien=low[0] if low else '',so_du_thap_nhat_13t_vnd=min(balances[:13]),so_tuan_am=len(neg),tham_hut_thuc_te_vnd=max(0,-mn),muc_an_toan_btc_vnd=buf,nhu_cau_von_btc_vnd=need,muc_an_toan_brd25_vnd=brd,nhu_cau_von_brd25_vnd=brneed,han_muc_chua_dung_vnd=n(c,'han_muc_chua_dung_vnd'),nhu_cau_vay_moi_brd25_vnd=max(0,brneed-n(c,'han_muc_chua_dung_vnd')),trang_thai_von='can_bo_sung_von' if need else 'khong_can_von',nhu_cau_von_btc_13t_vnd=ceil_m(buf-min(balances[:13])),so_du_cuoi_tuan_26_vnd=b,ngay_bat_dau_tuan_am=out[neg[0]-1]['ngay_bat_dau'] if neg else '',cac_dot_am=episodes(neg),so_ngay_am_quy_doi_tuan=len(neg)*7,cac_dot_duoi_muc_an_toan=episodes(low),tuan_phuc_hoi_muc_an_toan_sau_day=recovery or '',ngay_phuc_hoi_muc_an_toan=out[recovery-1]['ngay_ket_thuc'] if recovery else '',chua_phuc_hoi_muc_an_toan_cuoi_ky=int(b<buf),thieu_hut_co_cau=int(structural),loi_nhuan_gop_pct=c['loi_nhuan_gop_pct'],chi_phi_van_hanh_tren_doanh_thu=c['chi_phi_van_hanh_tren_doanh_thu'],ngay_chi_trong_yeu=c['ngay_chi_trong_yeu'])
     return summary,out
 
-def check_practice(summaries,eligible):
-    sm={x['case_id']:x for x in summaries}; em={(x['case_id'],x['ma_san_pham']):x for x in eligible}; ct=[]; et=[]
-    fields=['so_du_thap_nhat_vnd','tuan_so_du_thap_nhat','tuan_am_dau_tien']
-    for r in read(P/'practice_t1_cashflow.csv'):
-        a=sm[r['case_id']]; checks={f: str(a[f])==r[f] for f in fields}
-        ct.append(dict(case_id=r['case_id'],**{f'{f}_{v}':(r[f] if v=='expected' else a[f]) for f in fields for v in ['expected','actual']},passed=int(all(checks.values()))))
-    for r in read(P/'practice_t1_eligibility.csv'):
-        a=em[r['case_id'],r['ma_san_pham']]; et.append(dict(case_id=r['case_id'],ma_san_pham=r['ma_san_pham'],expected=r['phu_hop'],actual=a['phu_hop'],expected_reason=r['ly_do'],actual_reason=a['ly_do'],passed=int(str(a['phu_hop'])==r['phu_hop']),reason_exact=int(a['ly_do']==r['ly_do'])))
-    return ct,et
+def run_engine_for_sme(sme_id, db_path=DEFAULT_DB_PATH, auto_seed=True):
+    """Fetch 1 SME by sme_id from SQLite and compute 26-week forecast + Appendix A eligibility across all products."""
+    bundle=get_sme_bundle(sme_id,db_path=db_path,auto_seed=auto_seed)
+    inp=bundle['engine_inputs']; c=inp['case']; products=inp['products']
+    summary,detail=forecast(c,inp['weekly'])
+    eligibility_rows=[]
+    for p in products:
+        fails=eligibility(c,p); rules={r for r,_ in fails}
+        eligibility_rows.append(dict(
+            case_id=c['case_id'],
+            ma_san_pham=p['ma_san_pham'],
+            ten_san_pham=p['ten_san_pham'],
+            nha_cung_cap=p['nha_cung_cap'],
+            pham_vi_tu_van=c['pham_vi_tu_van'],
+            trong_pham_vi=int(in_scope(c,p)),
+            phu_hop=int(not fails),
+            rule_dau_tien=fails[0][0] if fails else '',
+            ly_do=fails[0][1] if fails else 'Đạt điều kiện hồ sơ',
+            tat_ca_rule='|'.join(sorted(rules)),
+            tat_ca_ly_do=' | '.join(msg for _,msg in fails),
+            **{f'R{i:02d}_pass':int(f'R{i:02d}' not in rules) for i in range(1,11)}
+        ))
+    return dict(sme_id=bundle['sme_id'],case_id=bundle['case_id'],bundle=bundle,summary=summary,weekly_26=detail,eligibility=eligibility_rows)
 
-def main():
-    O.mkdir(exist_ok=True); cases=read(D/'working_capital_cases.csv'); products=read(D/'financing_products.csv'); weekly=groups(read(D/'weekly_cashflow_forecast.csv')); summaries=[]; detail=[]; eligibility_rows=[]
-    if len({c['case_id'] for c in cases})!=len(cases): raise ValueError('Duplicate case ID')
-    if len({p['ma_san_pham'] for p in products})!=len(products): raise ValueError('Duplicate product ID')
-    if set(weekly)!={c['sme_id'] for c in cases}: raise ValueError('Case coverage mismatch')
-    for c in cases:
-        s,w=forecast(c,weekly[c['sme_id']]); summaries.append(s); detail.extend(w)
-        for p in products:
-            fails=eligibility(c,p); rules={r for r,_ in fails}; eligibility_rows.append(dict(case_id=c['case_id'],ma_san_pham=p['ma_san_pham'],nha_cung_cap=p['nha_cung_cap'],pham_vi_tu_van=c['pham_vi_tu_van'],trong_pham_vi=int(in_scope(c,p)),phu_hop=int(not fails),rule_dau_tien=fails[0][0] if fails else '',ly_do=fails[0][1] if fails else 'Đạt điều kiện hồ sơ',tat_ca_rule='|'.join(sorted(rules)),tat_ca_ly_do=' | '.join(msg for _,msg in fails),**{f'R{i:02d}_pass':int(f'R{i:02d}' not in rules) for i in range(1,11)}))
-    ct,et=check_practice(summaries,eligibility_rows)
-    for name,rows in [('du_doan_nhu_cau_von_1350_cases.csv',summaries),('chi_tiet_so_du_26_tuan_1350_cases.csv',detail),('eligibility_all_pairs.csv',eligibility_rows),('eligibility_in_scope.csv',[r for r in eligibility_rows if r['trong_pham_vi']]),('practice_cashflow_results.csv',ct),('practice_eligibility_results.csv',et)]: write(O/name,rows)
-    print('Cashflow',sum(r['passed'] for r in ct),'/',len(ct),'Eligibility',sum(r['passed'] for r in et),'/',len(et),'Exact reasons',sum(r['reason_exact'] for r in et),'/',len(et))
-    for r in et:
-        if not r['passed']: print('FAIL',r)
-    return cases,products,summaries,detail,eligibility_rows,ct,et
-if __name__=='__main__': main()
+def main(sme_id, db_path=DEFAULT_DB_PATH):
+    return run_engine_for_sme(sme_id=sme_id, db_path=db_path)
+
+if __name__=='__main__':
+    if hasattr(sys.stdout,'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
+    parser=argparse.ArgumentParser(description='Tính dự báo dòng tiền 26 tuần và lọc điều kiện Phụ lục A cho 1 doanh nghiệp qua sme_id trong Database.')
+    parser.add_argument('sme_id',help='Mã doanh nghiệp (sme_id) trong kho lưu trữ SQLite.')
+    parser.add_argument('--db',default=str(DEFAULT_DB_PATH),help='Đường dẫn file SQLite DB.')
+    parser.add_argument('--summary-only',action='store_true',help='Lược bỏ mảng chi tiết 26 tuần.')
+    parser.add_argument('--out',help='Đường dẫn file JSON ghi kết quả.')
+    args=parser.parse_args()
+    res=run_engine_for_sme(args.sme_id,db_path=args.db)
+    payload={
+        'sme_id':res['sme_id'],
+        'case_id':res['case_id'],
+        'summary':res['summary'],
+        **({'weekly_26':res['weekly_26']} if not args.summary_only else {}),
+        'eligibility_in_scope':[e for e in res['eligibility'] if e['trong_pham_vi']],
+    }
+    txt=json.dumps(payload,ensure_ascii=False,indent=2)
+    if args.out:
+        out_p=Path(args.out); out_p.parent.mkdir(parents=True,exist_ok=True); out_p.write_text(txt+'\n',encoding='utf-8')
+    print(txt)

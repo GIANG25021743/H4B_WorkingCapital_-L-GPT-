@@ -1,0 +1,195 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from analyze_case import analyze_sme
+from baseline_evaluate import evaluate as baseline_eval, evaluate_sme_baseline
+from engine import D, O, eligibility, forecast, read, run_engine_for_sme
+from evaluate import run as evaluate_run
+from safety import evaluate_safe
+from storage.db import (
+    get_analysis_runs,
+    get_table_counts,
+    load_sme_bundle,
+    seed_from_csv,
+    upsert_sme_bundle,
+)
+from verify import verify, verify_case
+
+
+class SingleCaseDatabaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        cls.db_path = Path(cls._tmpdir.name) / 'test_working_capital.db'
+        cls.counts = seed_from_csv(cls.db_path, data_dir=D, reset=True)
+
+        cls.batch_summaries = {
+            r['case_id']: r for r in read(O / 'du_doan_nhu_cau_von_1350_cases.csv')
+        }
+        cls.batch_recommendations = {
+            r['case_id']: r for r in read(O / 'recommendations_draft.csv')
+        }
+        cls.batch_elig_in_scope = {}
+        for r in read(O / 'eligibility_in_scope.csv'):
+            cls.batch_elig_in_scope.setdefault(r['case_id'], {})[r['ma_san_pham']] = r
+        cls.batch_evaluations = {}
+        for r in read(O / 'financing_evaluations_draft.csv'):
+            cls.batch_evaluations.setdefault(r['case_id'], []).append(r)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmpdir.cleanup()
+
+    def test_schema_and_seeded_table_counts(self):
+        self.assertEqual(self.counts['sme_profiles'], 1350)
+        self.assertEqual(self.counts['sme_financial_assessments'], 1350)
+        self.assertEqual(self.counts['sme_credit_collateral'], 1350)
+        self.assertEqual(self.counts['weekly_cashflow_forecasts'], 1350 * 26)
+        self.assertEqual(self.counts['financing_products'], 25)
+        self.assertEqual(self.counts['credit_file_items'], 6750)
+        self.assertGreater(self.counts['accounts_receivable'], 70000)
+        self.assertGreater(self.counts['sales_orders'], 100)
+        self.assertEqual(self.counts['case_analysis_runs'], 0)
+
+    def test_parity_with_batch_outputs_for_key_cases(self):
+        sample_cases = ('SME0001', 'SME0007', 'SME0009', 'SME0010', 'SME1091', 'SME1350')
+        for sid in sample_cases:
+            with self.subTest(sme_id=sid):
+                res = analyze_sme(
+                    sid,
+                    db_path=self.db_path,
+                    auto_seed=False,
+                    include_simulations=True,
+                )
+                expected_sum = self.batch_summaries[sid]
+                actual_sum = res['cashflow_forecast']['summary']
+                for k, v in expected_sum.items():
+                    self.assertEqual(str(actual_sum[k]), v, f'{sid} summary mismatch on {k}')
+
+                expected_rec = self.batch_recommendations[sid]
+                actual_rec = res['recommendation_draft']
+                for k, v in expected_rec.items():
+                    self.assertEqual(str(actual_rec[k]), v, f'{sid} recommendation mismatch on {k}')
+
+                expected_elig = self.batch_elig_in_scope[sid]
+                actual_elig_list = (
+                    res['eligibility']['eligible_products']
+                    + res['eligibility']['rejected_in_scope_products']
+                )
+                self.assertEqual(len(actual_elig_list), len(expected_elig))
+                for item in actual_elig_list:
+                    exp_item = expected_elig[item['ma_san_pham']]
+                    for k, v in exp_item.items():
+                        self.assertEqual(str(item[k]), v, f'{sid}/{item["ma_san_pham"]} elig mismatch on {k}')
+
+                expected_evals = self.batch_evaluations.get(sid, [])
+                actual_evals = res['financing_evaluations']
+                self.assertEqual(len(actual_evals), len(expected_evals))
+                for act_ev, exp_ev in zip(actual_evals, expected_evals):
+                    for k, v in exp_ev.items():
+                        self.assertEqual(str(act_ev[k]), v, f'{sid}/{exp_ev["ma_san_pham"]} eval mismatch on {k}')
+
+    def test_upsert_custom_single_sme_and_save_run(self):
+        base_bundle = load_sme_bundle('SME1091', db_path=self.db_path)
+        t = base_bundle['tables']
+        new_id = 'SME9999'
+
+        profile = dict(t['sme_profile'], sme_id=new_id, ten_doanh_nghiep='Công ty TNHH Thử nghiệm Đơn lẻ')
+        assess = dict(t['financial_assessment'], case_id=new_id, sme_id=new_id)
+        credit = dict(t['credit_collateral'], case_id=new_id, sme_id=new_id)
+        weekly = [dict(r, sme_id=new_id) for r in t['weekly_cashflow_forecasts']]
+        ar = [
+            dict(r, sme_id=new_id, invoice_id=r['invoice_id'].replace('SME1091', new_id))
+            for r in t['accounts_receivable']
+        ]
+        orders = [
+            dict(r, sme_id=new_id, order_id=r['order_id'].replace('SME1091', new_id))
+            for r in t['sales_orders']
+        ]
+        docs = [dict(r, sme_id=new_id) for r in t['credit_file_items']]
+
+        saved_id = upsert_sme_bundle(
+            {
+                'sme_profile': profile,
+                'financial_assessment': assess,
+                'credit_collateral': credit,
+                'weekly_cashflow': weekly,
+                'accounts_receivable': ar,
+                'sales_orders': orders,
+                'credit_file_items': docs,
+            },
+            db_path=self.db_path,
+        )
+        self.assertEqual(saved_id, new_id)
+
+        result = analyze_sme(new_id, db_path=self.db_path, auto_seed=False, save_run=True)
+        self.assertEqual(result['sme_id'], new_id)
+        self.assertEqual(result['recommendation_draft']['san_pham_de_xuat'], 'P-VPB-FACT')
+        self.assertIn('run_id', result)
+
+        runs = get_analysis_runs(new_id, db_path=self.db_path)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0]['san_pham_de_xuat'], 'P-VPB-FACT')
+
+    def test_db_constraints_reject_invalid_records(self):
+        base_bundle = load_sme_bundle('SME0009', db_path=self.db_path)['tables']
+        bad_credit = dict(
+            base_bundle['credit_collateral'],
+            case_id='SME9998',
+            sme_id='SME9998',
+            loai_tsbd='khong',
+            gia_tri_tsbd_vnd=500000000,
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            upsert_sme_bundle(
+                {
+                    'sme_profile': dict(base_bundle['sme_profile'], sme_id='SME9998'),
+                    'financial_assessment': dict(
+                        base_bundle['financial_assessment'], case_id='SME9998', sme_id='SME9998'
+                    ),
+                    'credit_collateral': bad_credit,
+                },
+                db_path=self.db_path,
+            )
+
+    def test_direct_logic_calls_by_sme_id(self):
+        s, w = forecast('SME1091', db_path=self.db_path)
+        self.assertEqual(s['nhu_cau_von_btc_vnd'], 4035000000)
+        self.assertEqual(len(w), 26)
+
+        self.assertEqual(eligibility('SME1091', 'P-VPB-FACT', db_path=self.db_path), [])
+        fails_hkd = eligibility('SME1091', 'P-VPB-HKD', db_path=self.db_path)
+        self.assertTrue(any(r == 'R01' for r, _ in fails_hkd))
+
+        eng = run_engine_for_sme('SME1091', db_path=self.db_path, auto_seed=False)
+        self.assertEqual(eng['sme_id'], 'SME1091')
+        self.assertEqual(len(eng['eligibility']), 25)
+
+        b_single = baseline_eval('SME1091', 'P-VPB-FACT', db_path=self.db_path)
+        self.assertEqual(b_single['so_tien_tai_tro_vnd'], 4035000000)
+        b_all = evaluate_sme_baseline('SME1091', db_path=self.db_path)
+        self.assertEqual(len(b_all), 4)
+
+        safe_row, base, stress, delay = evaluate_safe('SME1091', 'P-VPB-FACT', db_path=self.db_path)
+        self.assertEqual(safe_row['dat_danh_gia_so_bo'], 1)
+        self.assertEqual(len(base), 26)
+        self.assertEqual(len(stress), 26)
+        self.assertEqual(len(delay), 26)
+
+        ev_res = evaluate_run('SME1091', db_path=self.db_path, auto_seed=False, include_simulations=True)
+        ok, checks = verify_case(ev_res)
+        self.assertTrue(ok, f'Verification failed: {checks}')
+
+        for sid in ('SME0001', 'SME0007', 'SME0009', 'SME0010', 'SME1091', 'SME1350'):
+            v_ok, rep = verify(sid, db_path=self.db_path)
+            self.assertTrue(v_ok, f'{sid} verify() failed: {rep}')
+
+    def test_missing_sme_raises_key_error(self):
+        with self.assertRaises(KeyError):
+            analyze_sme('SME_DOES_NOT_EXIST', db_path=self.db_path, auto_seed=False)
+
+
+if __name__ == '__main__':
+    unittest.main()
