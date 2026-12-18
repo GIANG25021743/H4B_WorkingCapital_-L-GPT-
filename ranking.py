@@ -1,0 +1,192 @@
+"""Bảng xếp hạng gói vay cho 1 SME, theo docs/recommendation-logic.md.
+
+Điểm số, chi phí, số tiền lấy từ engine (không để AI tính). Module này:
+1. Xếp hạng theo luật "Cách chốt quyết định" (nhóm phủ >=70%, rồi 45-70%, rồi dưới 45%).
+2. Tự tính lại điểm từ công thức trong tài liệu để phát hiện lệch với engine.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from analyze_case import analyze_sme
+from baseline_evaluate import GROUP
+from storage.db import DEFAULT_DB_PATH
+
+FULL_COVER = 0.70
+PART_COVER = 0.45
+TIER_ORDER = {'A_phu_tu_70': 0, 'B_phu_45_den_70': 1, 'C_phu_duoi_45': 2}
+
+ROW_KEYS = [
+    'ma_san_pham', 'nha_cung_cap', 'nhom', 'diem', 'so_tien_tai_tro_vnd', 'ty_le_dap_ung',
+    'lai_suat_nam', 'chi_phi_uoc_tinh_vnd', 'so_ngay_su_dung_von', 'ky_han_toi_da_ngay',
+    'kip_tien_do', 'ngay_giai_ngan_gia_dinh', 'ngay_tra_no_tham_chieu',
+    'safety_status', 'safety_blockers', 'stress_risk', 'product_docs_to_verify',
+    'post_min_balance_vnd', 'stress_5pct_min_vnd', 'stress_delay14_min_vnd',
+]
+
+
+def _tier(coverage: float) -> str:
+    if coverage >= FULL_COVER:
+        return 'A_phu_tu_70'
+    if coverage >= PART_COVER:
+        return 'B_phu_45_den_70'
+    return 'C_phu_duoi_45'
+
+
+def recompute_score(e: dict[str, Any]) -> list[float]:
+    """Điểm theo công thức trong tài liệu, cho cả 2 bộ trọng số (bình thường / khẩn cấp)."""
+    amount = e['so_tien_tai_tro_vnd']
+    days, maxdays = e['so_ngay_su_dung_von'], e['ky_han_toi_da_ngay']
+    cost_score = max(0, min(1, (0.10 - e['chi_phi_uoc_tinh_vnd'] / amount) / 0.10)) if amount else 0
+    tenor_score = min(1, maxdays / days)
+    parts = (e['ty_le_dap_ung'], cost_score, 1 if e['kip_tien_do'] else 0.15, tenor_score)
+    penalty = 25 if days > 1.25 * maxdays else 0
+    return [
+        round(max(0, 100 * sum(w * x for w, x in zip(weights, parts)) - penalty), 4)
+        for weights in ((0.34, 0.36, 0.16, 0.14), (0.30, 0.16, 0.40, 0.14))
+    ]
+
+
+def system_warnings(ranking: list[dict[str, Any]], structural_deficit: bool) -> list[str]:
+    """Rào chắn bắt buộc của analysis_skill/SKILL.md, do code tạo (không phụ thuộc AI)."""
+    out = ['Đây là bản dự thảo để chuyên viên (RM) xem xét, chưa phải phê duyệt vay.']
+    risky = [x['ma_san_pham'] for x in ranking if x.get('stress_risk')]
+    if risky:
+        out.append(
+            'Cảnh báo rủi ro: dòng tiền có thể bị thiếu hụt nếu doanh thu giảm 5% và chi phí tăng 5%, '
+            'hoặc nếu khoản thu dùng để trả nợ về chậm 14 ngày. Gói bị ảnh hưởng: ' + ', '.join(risky) + '.'
+        )
+    if structural_deficit:
+        out.append(
+            'Doanh nghiệp thiếu hụt cơ cấu: không khuyến nghị vay vốn lưu động để bù lỗ vận hành; '
+            'cần tái cơ cấu chi phí và cải thiện biên lợi nhuận gộp.'
+        )
+    return out
+
+
+def build_ranking(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH, auto_seed: bool = True) -> dict[str, Any]:
+    r = analyze_sme(sme_id, db_path=db_path, auto_seed=auto_seed, include_weekly_detail=False)
+    if r['analysis_mode'] != 'FULL_EVALUATION':
+        return {
+            'sme_id': sme_id,
+            'analysis_mode': r['analysis_mode'],
+            'ket_luan_an_toan': 'ho_so_chua_du',
+            'canh_bao_he_thong': system_warnings([], False),
+            'quyet_dinh_theo_luat': r['recommendation_draft']['quyet_dinh_so_bo'],
+            'ghi_chu': r['recommendation_draft'].get('phuong_an_phi_tin_dung', ''),
+            'ranking': [],
+            'rejected_baseline': [],
+            'rejected_eligibility': r['eligibility']['rejected_in_scope_products'],
+        }
+
+    summary = r['cashflow_forecast']['summary']
+    options = r['financing_evaluations']  # đã sắp: -diem, chi phí, ngày giải ngân, mã sản phẩm
+
+    ok = [(i, e) for i, e in enumerate(options) if e['baseline_pass']]
+    ok.sort(key=lambda t: (TIER_ORDER[_tier(t[1]['ty_le_dap_ung'])], t[0]))
+    need_vnd = summary['nhu_cau_von_btc_vnd']
+    ranking = [
+        {
+            'hang': k + 1,
+            'nhom_phu': _tier(e['ty_le_dap_ung']),
+            'thieu_von_vnd': max(0, need_vnd - e['so_tien_tai_tro_vnd']),
+            **{c: e[c] for c in ROW_KEYS},
+        }
+        for k, (_, e) in enumerate(ok)
+    ]
+    rejected = [
+        {c: e[c] for c in ('ma_san_pham', 'nha_cung_cap', 'diem', 'ly_do_loai_danh_gia')}
+        for e in options if not e['baseline_pass']
+    ]
+
+    # Cách chốt quyết định (recommendation-logic.md)
+    pick = None
+    if not summary['nhu_cau_von_btc_vnd']:
+        decision = 'khong_can_von'
+    else:
+        tier_a = [x for x in ranking if x['nhom_phu'] == 'A_phu_tu_70']
+        tier_b = [x for x in ranking if x['nhom_phu'] == 'B_phu_45_den_70']
+        if tier_a:
+            pick = tier_a[0]
+            decision = GROUP.get(pick['nhom'], pick['nhom'])
+        elif tier_b:
+            pick = tier_b[0]
+            decision = 'tai_tro_mot_phan_va_von_chu'
+        else:
+            decision = 'khong_du_dieu_kien_tin_dung'
+        if summary['thieu_hut_co_cau']:
+            decision, pick = 'khong_nen_vay_thieu_hut_co_cau', None
+    if decision == 'khong_can_von':
+        ranking = []
+
+    engine_pick = r['recommendation_draft']['san_pham_de_xuat']
+    if decision in ('khong_can_von', 'khong_nen_vay_thieu_hut_co_cau'):
+        safety_verdict = decision
+    elif engine_pick:
+        safety_verdict = 'co_phuong_an_an_toan'
+    else:
+        safety_verdict = 'chua_co_phuong_an_an_toan'
+    return {
+        'sme_id': sme_id,
+        'analysis_mode': r['analysis_mode'],
+        'ket_luan_an_toan': safety_verdict,
+        'canh_bao_he_thong': system_warnings(ranking, bool(summary['thieu_hut_co_cau'])),
+        'quyet_dinh_engine': r['recommendation_draft']['quyet_dinh_so_bo'],
+        'trang_thai': r['recommendation_draft']['trang_thai'],
+        'profile_audit': {
+            k: r['profile_audit'][k]
+            for k in ('completeness_pct', 'missing_critical_items', 'weakness_and_warning_items')
+        },
+        'ho_so_chung_con_thieu': r['recommendation_draft']['ho_so_chung_con_thieu'],
+        'phuong_an_phi_tin_dung': r['recommendation_draft']['phuong_an_phi_tin_dung'],
+        'muc_an_toan_vnd': summary['muc_an_toan_btc_vnd'],
+        'nhu_cau_von_vnd': summary['nhu_cau_von_btc_vnd'],
+        'thieu_hut_co_cau': bool(summary['thieu_hut_co_cau']),
+        'quyet_dinh_theo_luat': decision,
+        'san_pham_theo_luat': pick['ma_san_pham'] if pick else '',
+        'san_pham_engine_de_xuat': engine_pick,
+        'khop_engine': (pick['ma_san_pham'] if pick else '') == engine_pick,
+        'sme_summary': r['sme_records']['financial_assessment'],
+        'cashflow': summary,
+        'ranking': ranking,
+        'rejected_baseline': rejected,
+        'rejected_eligibility': [
+            {k: e[k] for k in ('ma_san_pham', 'ten_san_pham', 'nha_cung_cap', 'rule_dau_tien', 'tat_ca_rule', 'tat_ca_ly_do')}
+            for e in r['eligibility']['rejected_in_scope_products']
+        ],
+    }
+
+
+def check_ranking(data: dict[str, Any]) -> list[str]:
+    """Trả về danh sách lỗi lệch luật; rỗng nghĩa là nhất quán."""
+    errs: list[str] = []
+    rk = data['ranking']
+    for x in rk:
+        if not any(abs(x['diem'] - s) < 0.001 for s in recompute_score(x)):
+            errs.append(f"{x['ma_san_pham']}: điểm {x['diem']} lệch công thức {recompute_score(x)}")
+        if x['so_tien_tai_tro_vnd'] < 50_000_000:
+            errs.append(f"{x['ma_san_pham']}: số tiền dưới 50 triệu vẫn được xếp hạng")
+        if x['so_ngay_su_dung_von'] > 1.5 * x['ky_han_toi_da_ngay']:
+            errs.append(f"{x['ma_san_pham']}: vượt 1,5 lần kỳ hạn vẫn được xếp hạng")
+    for tier in TIER_ORDER:
+        grp = [x for x in rk if x['nhom_phu'] == tier]
+        keys = [(-x['diem'], x['chi_phi_uoc_tinh_vnd'], x['ngay_giai_ngan_gia_dinh'], x['ma_san_pham']) for x in grp]
+        if keys != sorted(keys):
+            errs.append(f'Nhóm {tier}: sai thứ tự hòa điểm')
+    tiers = [TIER_ORDER[x['nhom_phu']] for x in rk]
+    if tiers != sorted(tiers):
+        errs.append('Thứ tự nhóm phủ vốn sai (phải A rồi B rồi C)')
+    if [x['hang'] for x in rk] != list(range(1, len(rk) + 1)):
+        errs.append('Số thứ hạng không liên tục')
+    return errs
+
+
+if __name__ == '__main__':
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
+    out = build_ranking(sys.argv[1])
+    out['loi_nhat_quan'] = check_ranking(out)
+    print(json.dumps(out, ensure_ascii=False, indent=2))

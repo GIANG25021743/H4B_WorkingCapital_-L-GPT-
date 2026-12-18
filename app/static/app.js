@@ -13,6 +13,91 @@ const fmtVnd = (n) => {
   return Number(n).toLocaleString('vi-VN') + ' đ';
 };
 
+// ---------- Diễn đạt mã kỹ thuật bằng ngôn ngữ tự nhiên ----------
+const BLOCKER_TEXT = {
+  BASELINE_REJECTED: 'Chưa đạt ngưỡng đánh giá cơ bản (số tiền quá nhỏ, thời gian dùng vốn quá dài hoặc chưa xác định ngày trả nợ)',
+  LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED: 'Tiền giải ngân về chậm hơn ngày cần chi và chưa có cách bù đắp khoảng chậm đó',
+  TENOR_EXCEEDED: 'Thời gian dùng vốn dài hơn kỳ hạn tối đa của gói vay',
+  FUNDING_GAP_UNVERIFIED: 'Gói vay không đủ bù toàn bộ nhu cầu vốn, phần còn thiếu chưa có nguồn',
+  STRUCTURAL_DEFICIT: 'Doanh nghiệp đang thiếu hụt cơ cấu (lợi nhuận gộp không đủ bù chi phí vận hành)',
+  NAMED_SOURCE_MISSING: 'Chưa có khoản thu cụ thể nào để dùng trả nợ',
+  NAMED_SOURCE_INSUFFICIENT: 'Các khoản thu dự kiến không đủ để trả gốc, lãi và phí',
+  POST_FINANCING_NEGATIVE: 'Sau khi vay, dòng tiền vẫn bị âm ở một số tuần',
+  POST_FINANCING_BELOW_BUFFER: 'Sau khi vay, tiền mặt có tuần xuống dưới mức an toàn',
+  SCHEDULE_OUTSIDE_HORIZON: 'Lịch giải ngân hoặc trả nợ nằm ngoài 26 tuần dự báo',
+  REPAYMENT_DATE_MISSING: 'Chưa có ngày trả nợ',
+};
+
+const DECISION_TEXT = {
+  chua_du_thong_tin_ho_so_can_cap_nhat: 'Hồ sơ chưa đủ thông tin, cần bổ sung',
+  ho_so_thieu_du_bao_dong_tien_26_tuan: 'Thiếu dự báo dòng tiền 26 tuần',
+  khong_can_von: 'Chưa cần vay vốn',
+  khong_nen_vay_thieu_hut_co_cau: 'Không nên vay: hoạt động kinh doanh đang thiếu hụt cơ cấu',
+  phuong_an_co_dieu_kien_rm_xac_minh: 'Có phương án phù hợp, chờ chuyên viên xác minh',
+  chua_co_phuong_an_an_toan_du_bang_chung: 'Chưa có phương án an toàn đủ bằng chứng',
+};
+
+const STATUS_TEXT = {
+  DRAFT_RM_REVIEW_REQUIRED: 'Dự thảo, chờ chuyên viên xem xét',
+  DRAFT_INCOMPLETE_PROFILE: 'Dự thảo, hồ sơ chưa đủ thông tin',
+  DRAFT_INCOMPLETE_CASHFLOW: 'Dự thảo, thiếu dòng tiền 26 tuần',
+  BLOCKED_OR_UNVERIFIED: 'Chưa đạt yêu cầu an toàn',
+  CONDITIONAL_RM_REVIEW: 'Đạt, chờ chuyên viên xác minh',
+  CONDITIONAL_STRESS_MITIGATION_AND_RM_REVIEW: 'Đạt, cần biện pháp giảm rủi ro và chờ chuyên viên xác minh',
+  CONDITIONAL_DOCUMENTS_REQUIRED: 'Cần bổ sung chứng từ',
+};
+
+const RULE_TEXT = {
+  R01: 'Phạm vi hoặc đối tượng không phù hợp',
+  R02: 'Lịch sử tín dụng (nhóm nợ CIC, nợ quá hạn)',
+  R03: 'Thời gian hoạt động chưa đủ',
+  R04: 'Doanh thu chưa đạt mức tối thiểu',
+  R05: 'Ngành nghề không thuộc diện tài trợ',
+  R06: 'Chưa đáp ứng điều kiện riêng của sản phẩm',
+  R07: 'Chưa có chương trình tài trợ chuỗi cung ứng',
+  R08: 'Thiếu tài sản bảo đảm theo yêu cầu',
+  R09: 'Thiếu nguồn tài trợ đối ứng (hóa đơn, đơn hàng, chứng từ...)',
+  R10: 'Chưa đạt điều kiện vay tuần hoàn VPBank',
+};
+
+const SCOPE_TEXT = { thi_truong: 'toàn thị trường', chi_vpbank: 'chỉ sản phẩm VPBank' };
+
+// Chuyển mã còn sót trong văn bản (kể cả lời AI) sang câu tiếng Việt.
+const _CODE_TEXT = {
+  ...BLOCKER_TEXT,
+  ...STATUS_TEXT,
+  ...DECISION_TEXT,
+  ...Object.fromEntries(Object.entries(RULE_TEXT).map(([k, v]) => [k, `điều kiện «${v}»`])),
+  'loan_approved = 0': 'chưa được phê duyệt vay',
+};
+const _CODE_RE = new RegExp(
+  Object.keys(_CODE_TEXT).sort((a, b) => b.length - a.length)
+    .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
+  'g',
+);
+const humanize = (s) => String(s ?? '').replace(_CODE_RE, (m) => _CODE_TEXT[m]);
+
+const decisionText = (c) => DECISION_TEXT[c] || humanize(c);
+const statusText = (c) => STATUS_TEXT[c] || humanize(c);
+const ruleText = (c) => RULE_TEXT[c] || c;
+
+function blockersHtml(raw) {
+  const items = String(raw || '').split('|').filter(Boolean);
+  if (!items.length) return '<span class="tag tag-pass">Không có vấn đề</span>';
+  return `<ul style="margin:0;padding-left:18px;">${items.map((b) =>
+    `<li title="${esc(b)}">${esc(BLOCKER_TEXT[b] || b)}</li>`).join('')}</ul>`;
+}
+
+// "DH-SME0001-01@2027-03-08:6635058000|..." -> "Đơn hàng/hóa đơn DH-SME0001-01: dự kiến thu 08/03/2027, 6.635.058.000 đ"
+function sourcesText(raw) {
+  const items = String(raw || '').split('|').filter(Boolean);
+  if (!items.length) return '—';
+  return items.map((it) => {
+    const m = it.match(/^(.+?)@(\d{4})-(\d{2})-(\d{2}):(-?\d+)$/);
+    return m ? `${esc(m[1])}: dự kiến thu ${m[4]}/${m[3]}/${m[2]}, ${fmtVnd(m[5])}` : esc(it);
+  }).join('<br>');
+}
+
 function showToast(msg, isError = false) {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -350,8 +435,8 @@ function renderAnalysisResult(res) {
   const decHtml = `
     <div class="card-form">
       <div class="flex-between">
-        <h4 style="margin:0;">Kết luận sơ bộ cho RM: <code>${rec.quyet_dinh_so_bo}</code></h4>
-        <span class="tag tag-warn">${rec.trang_thai} (Không phải phê duyệt vay)</span>
+        <h4 style="margin:0;">Kết luận sơ bộ cho chuyên viên: <strong>${esc(decisionText(rec.quyet_dinh_so_bo))}</strong></h4>
+        <span class="tag tag-warn">${esc(statusText(rec.trang_thai))} · chưa phải phê duyệt vay</span>
       </div>
       <div class="grid-3" style="margin-top:12px;">
         <div><strong>Sản phẩm đề xuất:</strong> ${rec.san_pham_de_xuat || '<em>Chưa có phương án đạt toàn bộ cổng an toàn</em>'}</div>
@@ -359,7 +444,7 @@ function renderAnalysisResult(res) {
         <div><strong>Chi phí ước tính:</strong> ${rec.chi_phi_vnd !== '' ? fmtVnd(rec.chi_phi_vnd) : '—'}</div>
       </div>
       <div class="grid-2" style="margin-top:10px;">
-        <div><strong>Nguồn trả nợ đối soát:</strong> ${rec.repayment_sources || '—'}</div>
+        <div><strong>Nguồn trả nợ dự kiến:</strong> ${sourcesText(rec.repayment_sources)}</div>
         <div><strong>Rủi ro Stress Test (-5% thu/+5% chi hoặc trễ 14 ngày):</strong> ${rec.stress_risk === 1 ? '<span class="tag tag-warn">Cần biện pháp giảm thiểu rủi ro</span>' : (rec.stress_risk === 0 ? '<span class="tag tag-pass">An toàn</span>' : '—')}</div>
       </div>
       <p style="margin:10px 0 0;"><strong>Khuyến nghị hành động / Phi tín dụng:</strong> ${rec.phuong_an_phi_tin_dung}</p>
@@ -373,11 +458,11 @@ function renderAnalysisResult(res) {
   if (allElig.length) {
     eligHtml = `
       <div class="card-form">
-        <h4 style="margin:0 0 10px;">Sàng lọc Điều kiện Sản phẩm Phụ lục A (${res.eligibility.eligible_count}/${res.eligibility.in_scope_total} sản phẩm đạt trong phạm vi <code>${res.eligibility.advisory_scope}</code>)</h4>
+        <h4 style="margin:0 0 10px;">Sàng lọc điều kiện sản phẩm (${res.eligibility.eligible_count}/${res.eligibility.in_scope_total} sản phẩm đạt, phạm vi tư vấn: ${esc(SCOPE_TEXT[res.eligibility.advisory_scope] || res.eligibility.advisory_scope)})</h4>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
-              <tr><th>Mã SP</th><th>Tên sản phẩm</th><th>Nhà cung cấp</th><th>Kết quả</th><th>Lý do / Quy tắc R01-R10</th></tr>
+              <tr><th>Mã SP</th><th>Tên sản phẩm</th><th>Nhà cung cấp</th><th>Kết quả</th><th>Lý do</th></tr>
             </thead>
             <tbody>
               ${allElig.map((e) => `
@@ -385,7 +470,7 @@ function renderAnalysisResult(res) {
                   <td><code>${e.ma_san_pham}</code></td>
                   <td>${e.ten_san_pham || ''}</td>
                   <td>${e.nha_cung_cap}</td>
-                  <td>${e.phu_hop ? '<span class="tag tag-pass">Đạt hồ sơ</span>' : `<span class="tag tag-fail">Loại (${e.rule_dau_tien})</span>`}</td>
+                  <td>${e.phu_hop ? '<span class="tag tag-pass">Đạt điều kiện</span>' : `<span class="tag tag-fail">Không đạt: ${esc(ruleText(e.rule_dau_tien))}</span>`}</td>
                   <td>${e.tat_ca_ly_do || e.ly_do}</td>
                 </tr>
               `).join('')}
@@ -400,11 +485,11 @@ function renderAnalysisResult(res) {
   if (res.financing_evaluations && res.financing_evaluations.length) {
     evalHtml = `
       <div class="card-form">
-        <h4 style="margin:0 0 10px;">Chi tiết Chấm điểm & Cổng An toàn sau vay</h4>
+        <h4 style="margin:0 0 10px;">Chi tiết chấm điểm và kiểm tra an toàn sau khi vay</h4>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
-              <tr><th>Mã SP</th><th>Số tiền (VND)</th><th>Lãi suất</th><th>Chi phí (VND)</th><th>Điểm</th><th>Trạng thái An toàn</th><th>Cờ chặn (Safety Blockers)</th></tr>
+              <tr><th>Mã SP</th><th>Số tiền (VND)</th><th>Lãi suất</th><th>Chi phí (VND)</th><th>Điểm</th><th>Kiểm tra an toàn</th><th>Vấn đề cần xử lý</th></tr>
             </thead>
             <tbody>
               ${res.financing_evaluations.map((ev) => `
@@ -414,8 +499,8 @@ function renderAnalysisResult(res) {
                   <td>${(Number(ev.lai_suat_nam) * 100).toFixed(2)}%/năm</td>
                   <td>${fmtVnd(ev.chi_phi_uoc_tinh_vnd)}</td>
                   <td><strong>${ev.diem}</strong></td>
-                  <td>${ev.dat_danh_gia_so_bo ? '<span class="tag tag-pass">Qua cổng cơ sở</span>' : '<span class="tag tag-fail">Bị chặn</span>'}</td>
-                  <td><code>${ev.safety_blockers || 'NONE'}</code></td>
+                  <td>${ev.dat_danh_gia_so_bo ? '<span class="tag tag-pass">Đạt</span>' : '<span class="tag tag-fail">Chưa đạt</span>'}</td>
+                  <td>${blockersHtml(ev.safety_blockers)}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -425,7 +510,134 @@ function renderAnalysisResult(res) {
     `;
   }
 
-  out.innerHTML = auditHtml + kpiHtml + decHtml + evalHtml + eligHtml;
+  out.innerHTML = auditHtml + kpiHtml + decHtml + '<div id="advisor-box"></div>' + evalHtml + eligHtml;
+}
+
+// ---------- Xếp hạng gói vay & tư vấn AI ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
+const VERDICT_UI = {
+  co_phuong_an_an_toan: ['Có phương án an toàn', 'tag-pass'],
+  chua_co_phuong_an_an_toan: ['Chưa có phương án an toàn', 'tag-warn'],
+  khong_can_von: ['Không cần vay vốn', 'tag-pass'],
+  khong_nen_vay_thieu_hut_co_cau: ['Không nên vay: thiếu hụt cơ cấu', 'tag-fail'],
+};
+const TIER_LABEL = { A_phu_tu_70: 'Phủ ≥70% nhu cầu', B_phu_45_den_70: 'Phủ 45–70%', C_phu_duoi_45: 'Phủ <45%' };
+
+const hz = (s) => esc(humanize(s));
+
+function renderAdvisorBox(rk, advice) {
+  const box = document.getElementById('advisor-box');
+  if (!box) return;
+  if (rk.ket_luan_an_toan === 'ho_so_chua_du') { box.innerHTML = ''; return; }
+
+  const [verdictText, verdictCls] = VERDICT_UI[rk.ket_luan_an_toan] || [rk.ket_luan_an_toan, 'tag-warn'];
+  const ai = advice && advice.ai ? advice.ai : null;
+  const aiByCode = {};
+  if (ai) (ai.xep_hang || []).forEach((x) => { aiByCode[x.ma_san_pham] = x; });
+
+  const rows = (rk.ranking || []).map((p) => {
+    const a = aiByCode[p.ma_san_pham];
+    const blockers = p.safety_blockers ? p.safety_blockers.split('|').map((b) => `<code>${hz(b)}</code>`).join(' ') : '<span class="tag tag-pass">Không bị chặn</span>';
+    const aiCell = a
+      ? `<div>${hz(a.nhan_xet)}</div>${a.rui_ro ? `<div style="color:#92400e;margin-top:4px;"><strong>Rủi ro:</strong> ${hz(a.rui_ro)}</div>` : ''}`
+      : '—';
+    return `
+      <tr>
+        <td><strong>${hz(p.hang)}</strong></td>
+        <td><code>${hz(p.ma_san_pham)}</code><br><span class="subtext">${hz(p.nha_cung_cap)}</span></td>
+        <td>${hz(TIER_LABEL[p.nhom_phu] || p.nhom_phu)}</td>
+        <td>${fmtVnd(p.so_tien_tai_tro_vnd)}${p.thieu_von_vnd ? `<br><span class="subtext">Thiếu: ${fmtVnd(p.thieu_von_vnd)}</span>` : ''}</td>
+        <td>${fmtVnd(p.chi_phi_uoc_tinh_vnd)}</td>
+        <td><strong>${hz(p.diem)}</strong></td>
+        <td>${blockers}</td>
+        ${ai ? `<td>${aiCell}</td>` : ''}
+      </tr>`;
+  }).join('');
+
+  const table = rows ? `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Hạng</th><th>Gói vay</th><th>Mức phủ</th><th>Số tiền tài trợ</th><th>Chi phí ước tính</th><th>Điểm</th><th>Vấn đề cần xử lý</th>${ai ? '<th>AI nhận xét</th>' : ''}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>` : '<p style="margin:8px 0 0;">Không có gói nào để xếp hạng cho hồ sơ này.</p>';
+
+  let aiHtml = '';
+  if (advice && !ai) {
+    aiHtml = `<div class="alert-card alert-err"><strong>Kết quả AI bị từ chối vì lệch số liệu của hệ thống.</strong> Vui lòng thử lại hoặc dùng bảng xếp hạng ở trên.</div>`;
+  } else if (ai) {
+    const steps = (ai.giai_phap || []).slice().sort((x, y) => (x.uu_tien || 0) - (y.uu_tien || 0)).map((g) => `
+      <li style="margin-bottom:8px;">
+        <strong>${hz(g.hanh_dong)}</strong>
+        <div class="subtext">Gói mục tiêu: <code>${hz(g.goi_muc_tieu)}</code></div>
+        ${g.dieu_kien_can_dat ? `<div>Điều kiện cần đạt: ${hz(g.dieu_kien_can_dat)}</div>` : ''}
+      </li>`).join('');
+    const REPORT_LABELS = [
+      ['chat_luong_ho_so', '1. Chất lượng hồ sơ'],
+      ['dong_tien_va_nhu_cau', '2. Dòng tiền 26 tuần & nhu cầu vốn'],
+      ['sang_loc_san_pham', '3. Sàng lọc sản phẩm (R01–R10)'],
+      ['phuong_an_va_rui_ro', '4. Phương án tài trợ & rủi ro'],
+      ['checklist_hanh_dong', '5. Checklist & hành động tiếp theo'],
+    ];
+    const bc = ai.bao_cao || {};
+    const reportHtml = `<div style="margin-top:12px;">${REPORT_LABELS.map(([k, label]) =>
+      `<div style="margin-bottom:8px;"><strong>${label}</strong><div>${hz(bc[k])}</div></div>`).join('')}</div>`;
+    const verify = (ai.can_rm_xac_minh || []).map((v) => `<li>${hz(v)}</li>`).join('');
+    aiHtml = `
+      <div class="alert-card alert-ok" style="margin-top:12px;"><strong>Tóm tắt của AI:</strong> ${hz(ai.tom_tat)}</div>
+      ${reportHtml}
+      ${steps ? `<h4 style="margin:14px 0 6px;">Giải pháp đề xuất</h4><ol style="padding-left:20px;margin:0;">${steps}</ol>` : ''}
+      ${verify ? `<h4 style="margin:14px 0 6px;">RM cần xác minh</h4><ul style="padding-left:20px;margin:0;">${verify}</ul>` : ''}
+      <p class="subtext" style="margin-top:12px;">Nội dung do AI diễn giải từ số liệu của hệ thống, không phải phê duyệt tín dụng. Quyết định cuối cùng thuộc về chuyên viên.</p>`;
+  }
+
+  box.innerHTML = `
+    <div class="card-form">
+      <div class="flex-between">
+        <h4 style="margin:0;">Xếp hạng gói vay theo số liệu doanh nghiệp</h4>
+        <span class="tag ${verdictCls}">${hz(verdictText)}</span>
+      </div>
+      <p class="subtext" style="margin:6px 0 10px;">Xếp theo nhóm mức phủ nhu cầu, rồi theo điểm (chi phí, tiến độ, kỳ hạn). Thứ hạng do hệ thống tính, AI không thay đổi.</p>
+      ${(rk.canh_bao_he_thong || []).map((w) => `<div class="alert-card alert-warn" style="margin-bottom:8px;">${hz(w)}</div>`).join('')}
+      ${(rk.loi_nhat_quan && rk.loi_nhat_quan.length) ? `<div class="alert-card alert-err">Bảng xếp hạng lệch luật: ${hz(rk.loi_nhat_quan.join('; '))}</div>` : ''}
+      ${table}
+      <div class="form-actions" style="justify-content:flex-start;gap:10px;margin-top:12px;">
+        <button type="button" id="btn-ask-ai" class="btn btn-accent">${ai ? 'Hỏi lại AI' : 'Nhờ AI giải thích & đề xuất giải pháp'}</button>
+        <span class="subtext">Khi bấm, số liệu tài chính của doanh nghiệp sẽ được gửi tới dịch vụ AI bên ngoài (Google Gemini).</span>
+      </div>
+      ${aiHtml}
+    </div>`;
+  document.getElementById('btn-ask-ai').addEventListener('click', askAdvisor);
+}
+
+async function loadRanking() {
+  const box = document.getElementById('advisor-box');
+  if (!box) return;
+  box.innerHTML = '<div class="empty-state">Đang tải bảng xếp hạng gói vay...</div>';
+  try {
+    state.ranking = await apiFetch('/api/me/ranking');
+    renderAdvisorBox(state.ranking, null);
+  } catch (err) {
+    box.innerHTML = `<div class="alert-card alert-err">${esc(err.message)}</div>`;
+  }
+}
+
+async function askAdvisor() {
+  const btn = document.getElementById('btn-ask-ai');
+  btn.disabled = true;
+  btn.textContent = 'AI đang phân tích...';
+  try {
+    const advice = await apiFetch('/api/me/advise', { method: 'POST' });
+    state.ranking = advice.engine || state.ranking;
+    renderAdvisorBox(state.ranking, advice);
+  } catch (err) {
+    showToast(err.message, true);
+    btn.disabled = false;
+    btn.textContent = 'Nhờ AI giải thích & đề xuất giải pháp';
+  }
 }
 
 async function triggerAnalysis() {
@@ -438,6 +650,7 @@ async function triggerAnalysis() {
       body: JSON.stringify({ include_simulations: false, include_weekly_detail: false, save_run: true }),
     });
     renderAnalysisResult(res);
+    loadRanking();
     updateHeaderAndDots(state.bundle, res.profile_audit);
     showToast('Đã hoàn tất phân tích hồ sơ!');
   } catch (err) {

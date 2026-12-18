@@ -1,8 +1,10 @@
 """FastAPI backend implementing SME login/registration, sectional profile updates, and sme_id analysis."""
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
+import time
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from analyze_case import analyze_sme
 from evaluate import audit_profile_completeness
+from ranking import build_ranking, check_ranking
 from storage.db import (
     DEFAULT_DB_PATH,
     DEMO_DEFAULT_PASSWORD,
@@ -358,6 +361,39 @@ def api_analyze_me(
         'checks': checks,
     }
     return result
+
+
+@app.get('/api/me/ranking')
+def api_ranking(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """Bảng xếp hạng gói vay theo recommendation-logic.md (không dùng AI)."""
+    data = build_ranking(sess['sme_id'], db_path=get_db_path(), auto_seed=False)
+    data['loi_nhat_quan'] = check_ranking(data)
+    return data
+
+
+_ADVISE_COOLDOWN_SECONDS = 15
+_last_advise_at: dict[str, float] = {}
+
+
+@app.post('/api/me/advise')
+def api_advise(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """AI giải thích bảng xếp hạng. Chỉ dùng sme_id của phiên đăng nhập; mỗi lần bấm mới gọi AI."""
+    sme_id = sess['sme_id']
+    now = time.monotonic()
+    if now - _last_advise_at.get(sme_id, -1e9) < _ADVISE_COOLDOWN_SECONDS:
+        raise HTTPException(status_code=429, detail='Vui lòng chờ vài giây trước khi nhờ AI phân tích lại.')
+    _last_advise_at[sme_id] = now
+    try:
+        from advisor import MissingApiKey, advise  # nạp muộn để app vẫn chạy nếu chưa cài thư viện AI
+
+        return advise(sme_id, db_path=get_db_path(), auto_seed=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except MissingApiKey as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:  # lỗi mạng/nhà cung cấp AI; không đưa chi tiết nội bộ ra ngoài
+        logging.getLogger(__name__).exception('AI advisor failed')
+        raise HTTPException(status_code=502, detail='Không gọi được dịch vụ AI. Vui lòng thử lại sau.') from exc
 
 
 @app.get('/api/me/history')
