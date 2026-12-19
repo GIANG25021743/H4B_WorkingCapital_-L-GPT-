@@ -166,7 +166,7 @@ def _call_model(prompt: str) -> dict[str, Any]:
     key = os.getenv('GEMINI_API_KEY')
     if not key:
         raise MissingApiKey('Chưa cấu hình GEMINI_API_KEY trên máy chủ (file .env).')
-    client = genai.Client(api_key=key)
+    client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=30_000))  # mili giây
     resp = client.models.generate_content(
         model=os.getenv('GEMINI_MODEL', 'gemini-3.5-flash'),
         contents=prompt,
@@ -180,8 +180,11 @@ def advise(
     max_attempts: int = 2,
     db_path: Path | str = DEFAULT_DB_PATH,
     auto_seed: bool = True,
+    data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    data = build_ranking(sme_id, db_path=db_path, auto_seed=auto_seed)
+    """`data`: bản chụp phương án đã được RM duyệt. Không truyền thì tính lại từ DB."""
+    if data is None:
+        data = build_ranking(sme_id, db_path=db_path, auto_seed=auto_seed)
     if data['ket_luan_an_toan'] == 'ho_so_chua_du':
         raise ValueError('Hồ sơ chưa đủ thông tin để xếp hạng gói vay. Vui lòng bổ sung hồ sơ trước.')
     engine_errors = check_ranking(data)

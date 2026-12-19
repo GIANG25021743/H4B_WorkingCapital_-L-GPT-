@@ -16,22 +16,30 @@ from pydantic import BaseModel, Field
 
 from analyze_case import analyze_sme
 from cic_lookup import lookup_cic
+from review import build_review_snapshot
 from evaluate import audit_profile_completeness
 from ranking import build_ranking, check_ranking
 from storage.db import (
     DEFAULT_DB_PATH,
     DEMO_DEFAULT_PASSWORD,
+    DEMO_RM_ACCOUNTS,
     DEMO_SME_IDS,
     SECTOR_LABELS,
     build_weekly_cashflow_rows,
+    decide_review,
     ensure_ready_db,
     get_analysis_runs,
     get_consent,
+    get_latest_review,
+    list_reviews,
     load_sme_bundle,
+    login_rm_account,
     login_sme_account,
+    logout_rm_session,
     logout_session,
     register_sme_account,
     save_consent,
+    submit_review,
     update_accounts_receivable_section,
     update_credit_collateral_section,
     update_credit_files_section,
@@ -39,6 +47,7 @@ from storage.db import (
     update_sales_orders_section,
     update_sme_profile_section,
     update_weekly_cashflow_section,
+    verify_rm_session,
     verify_session,
 )
 from verify import verify_case
@@ -101,6 +110,24 @@ class AnalyzeOptions(BaseModel):
     consent_cic: bool = False
 
 
+class DecisionRequest(BaseModel):
+    review_id: int
+    submitted_at: str = ''
+    decision: str
+    ghi_chu_gui_sme: str = ''
+    ghi_chu_noi_bo: str = ''
+
+
+class ChatMessage(BaseModel):
+    role: str = 'user'
+    text: str = ''
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+    history: list[ChatMessage] = Field(default_factory=list)
+
+
 def _extract_token(authorization: str | None) -> str:
     if not authorization:
         raise HTTPException(status_code=401, detail='Vui lòng đăng nhập để thực hiện thao tác này.')
@@ -116,6 +143,35 @@ def require_auth(authorization: str | None = Header(default=None)) -> dict[str, 
         return verify_session(token, db_path=get_db_path())
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+def require_rm(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    token = _extract_token(authorization)
+    try:
+        return verify_rm_session(token, db_path=get_db_path())
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+def _latest_review_or_404(sme_id: str) -> dict[str, Any]:
+    review = get_latest_review(sme_id, db_path=get_db_path())
+    if not review:
+        raise HTTPException(status_code=404, detail='Doanh nghiệp này chưa gửi phương án để RM xem xét.')
+    return review
+
+
+def _sme_review_view(review: dict[str, Any] | None) -> dict[str, Any]:
+    """Phần doanh nghiệp được thấy. Ghi chú nội bộ của RM không bao giờ gửi về SME."""
+    if not review:
+        return {'status': 'chua_gui'}
+    view = {
+        'status': review['status'],
+        'submitted_at': review['submitted_at'],
+        'decided_at': review['decided_at'],
+        'rm_ho_ten': review['rm_ho_ten'],
+        'ghi_chu_gui_sme': review['ghi_chu_gui_sme'],
+    }
+    return view
 
 
 @app.get('/api/meta')
@@ -140,6 +196,10 @@ def get_metadata() -> dict[str, Any]:
             {'username': sid.lower(), 'sme_id': sid, 'password': DEMO_DEFAULT_PASSWORD}
             for sid in DEMO_SME_IDS
         ],
+        'rm_demo_accounts': [
+            {'username': u, 'ho_ten': name, 'password': DEMO_DEFAULT_PASSWORD}
+            for u, name in DEMO_RM_ACCOUNTS
+        ],
     }
 
 
@@ -162,8 +222,13 @@ def api_register(req: RegisterRequest) -> dict[str, Any]:
 
 @app.post('/api/auth/login')
 def api_login(req: LoginRequest) -> dict[str, Any]:
+    """Một màn đăng nhập cho cả hai vai trò: thử tài khoản doanh nghiệp trước, rồi tài khoản RM."""
+    db_p = get_db_path()
     try:
-        return login_sme_account(req.username, req.password, db_path=get_db_path())
+        try:
+            return {**login_sme_account(req.username, req.password, db_path=db_p), 'role': 'sme'}
+        except PermissionError:
+            return login_rm_account(req.username, req.password, db_path=db_p)
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except ValueError as exc:
@@ -171,8 +236,11 @@ def api_login(req: LoginRequest) -> dict[str, Any]:
 
 
 @app.post('/api/auth/logout')
-def api_logout(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
-    logout_session(session_token=sess['session_token'], db_path=get_db_path())
+def api_logout(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    token = _extract_token(authorization)
+    db_p = get_db_path()
+    logout_session(session_token=token, db_path=db_p)
+    logout_rm_session(token, db_path=db_p)
     return {'status': 'logged_out'}
 
 
@@ -374,25 +442,45 @@ def api_analyze_me(
         save_run=options.save_run,
     )
     verified_ok, checks = verify_case(result)
-    if not options.include_simulations:
-        result.pop('post_financing_simulations', None)
-    if not options.include_weekly_detail and result['cashflow_forecast'].get('summary') is not None:
-        result['cashflow_forecast'] = {'summary': result['cashflow_forecast']['summary']}
-    result['verification'] = {
-        'all_passed': verified_ok,
-        'passed': sum(c['passed'] for c in checks),
-        'total': len(checks),
-        'checks': checks,
+    if not verified_ok:
+        logging.getLogger(__name__).warning('verify_case failed for %s', sess['sme_id'])
+
+    # Chỉ hồ sơ đủ dữ liệu mới gửi RM. Bản gửi gồm các gói vay và thông tin doanh nghiệp, không kèm lời AI giải thích.
+    # Doanh nghiệp xem đề xuất tạm thời qua /api/me/ranking, trạng thái duyệt qua /api/me/review.
+    review = None
+    if result['analysis_mode'] == 'FULL_EVALUATION':
+        snapshot = build_review_snapshot(sess['sme_id'], db_path=db_p)
+        if snapshot:
+            review = submit_review(sess['sme_id'], snapshot, db_path=db_p)
+    else:
+        review = get_latest_review(sess['sme_id'], db_path=db_p)
+    cashflow = result.get('cashflow_forecast') or {}
+    return {
+        'analysis_mode': result['analysis_mode'],
+        'profile_audit': result['profile_audit'],
+        'cashflow_forecast': {'summary': cashflow.get('summary')},
+        'review': _sme_review_view(review),
     }
-    return result
+
+
+@app.get('/api/me/review')
+def api_my_review(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """Trạng thái duyệt của RM cho doanh nghiệp đang đăng nhập (dùng để cập nhật màn hình chờ)."""
+    return _sme_review_view(get_latest_review(sess['sme_id'], db_path=get_db_path()))
+
+
+def _latest_snapshot(sme_id: str) -> dict[str, Any]:
+    """Bản chụp phương án gần nhất đã gửi RM. Doanh nghiệp xem được ở mọi trạng thái; trạng thái duyệt đi kèm riêng."""
+    review = get_latest_review(sme_id, db_path=get_db_path())
+    if not review:
+        raise HTTPException(status_code=404, detail='Chưa có đề xuất. Hãy bấm Phân tích hồ sơ trước.')
+    return review['snapshot']
 
 
 @app.get('/api/me/ranking')
 def api_ranking(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
-    """Bảng xếp hạng gói vay theo recommendation-logic.md (không dùng AI)."""
-    data = build_ranking(sess['sme_id'], db_path=get_db_path(), auto_seed=False)
-    data['loi_nhat_quan'] = check_ranking(data)
-    return data
+    """Top 3 phương án gửi RM (bản chụp lúc gửi). Trạng thái duyệt lấy ở /api/me/review."""
+    return _latest_snapshot(sess['sme_id'])
 
 
 _ADVISE_COOLDOWN_SECONDS = 15
@@ -401,8 +489,9 @@ _last_advise_at: dict[str, float] = {}
 
 @app.post('/api/me/advise')
 def api_advise(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
-    """AI giải thích bảng xếp hạng. Chỉ dùng sme_id của phiên đăng nhập; mỗi lần bấm mới gọi AI."""
+    """AI giải thích phương án đã gửi RM, chỉ để doanh nghiệp xem (không lưu, không gửi RM). Mỗi lần bấm mới gọi AI."""
     sme_id = sess['sme_id']
+    snapshot = _latest_snapshot(sme_id)
     now = time.monotonic()
     if now - _last_advise_at.get(sme_id, -1e9) < _ADVISE_COOLDOWN_SECONDS:
         raise HTTPException(status_code=429, detail='Vui lòng chờ vài giây trước khi nhờ AI phân tích lại.')
@@ -410,7 +499,7 @@ def api_advise(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
     try:
         from advisor import MissingApiKey, advise  # nạp muộn để app vẫn chạy nếu chưa cài thư viện AI
 
-        return advise(sme_id, db_path=get_db_path(), auto_seed=False)
+        return advise(sme_id, db_path=get_db_path(), auto_seed=False, data=snapshot)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except MissingApiKey as exc:
@@ -424,6 +513,77 @@ def api_advise(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
 def api_history(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
     return {'sme_id': sess['sme_id'], 'runs': get_analysis_runs(sess['sme_id'], db_path=get_db_path())}
 
+
+# ---------------------------------------------------------------- RM
+
+@app.get('/api/rm/me')
+def api_rm_me(rm: dict[str, Any] = Depends(require_rm)) -> dict[str, Any]:
+    return {'role': 'rm', 'username': rm['username'], 'ho_ten': rm['ho_ten'], 'expires_at': rm['expires_at']}
+
+
+@app.get('/api/rm/queue')
+def api_rm_queue(status: str | None = None, rm: dict[str, Any] = Depends(require_rm)) -> dict[str, Any]:
+    valid = {'cho_rm_duyet', 'rm_da_duyet', 'rm_tu_choi', 'can_bo_sung_ho_so'}
+    if status and status not in valid:
+        raise HTTPException(status_code=400, detail='Trạng thái lọc không hợp lệ.')
+    return {'items': list_reviews(status or None, db_path=get_db_path())}
+
+
+@app.get('/api/rm/cases/{sme_id}')
+def api_rm_case(sme_id: str, rm: dict[str, Any] = Depends(require_rm)) -> dict[str, Any]:
+    return _latest_review_or_404(sme_id)
+
+
+@app.post('/api/rm/cases/{sme_id}/decision')
+def api_rm_decide(
+    sme_id: str,
+    req: DecisionRequest,
+    rm: dict[str, Any] = Depends(require_rm),
+) -> dict[str, Any]:
+    latest = _latest_review_or_404(sme_id)
+    if latest['review_id'] != req.review_id:
+        raise HTTPException(status_code=409, detail='Hồ sơ đã có phiên bản mới hơn. Vui lòng tải lại.')
+    try:
+        return decide_review(
+            req.review_id,
+            rm['username'],
+            rm['ho_ten'],
+            req.decision,
+            req.ghi_chu_gui_sme,
+            req.ghi_chu_noi_bo,
+            db_path=get_db_path(),
+            expected_submitted_at=req.submitted_at or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get('/api/rm/chat/suggestions')
+def api_rm_chat_suggestions(rm: dict[str, Any] = Depends(require_rm)) -> dict[str, Any]:
+    import rm_faq
+
+    return {'items': rm_faq.suggestions()}
+
+
+@app.post('/api/rm/cases/{sme_id}/chat')
+def api_rm_chat(
+    sme_id: str,
+    req: ChatRequest,
+    rm: dict[str, Any] = Depends(require_rm),
+) -> dict[str, Any]:
+    """Chatbot nghiệp vụ cho RM, chỉ trả lời dựa trên bản chụp phương án của hồ sơ đang mở."""
+    review = _latest_review_or_404(sme_id)
+    try:
+        import rm_chatbot  # nạp muộn để app vẫn chạy nếu chưa cài thư viện AI
+
+        return rm_chatbot.answer(
+            req.message,
+            review['snapshot'],
+            [m.model_dump() for m in req.history],
+        )
+    except Exception:  # lỗi mạng/nhà cung cấp AI; không đưa chi tiết nội bộ ra ngoài
+        logging.getLogger(__name__).exception('RM chatbot failed')
+        raise HTTPException(status_code=502, detail='Không gọi được dịch vụ AI. Vui lòng thử lại sau.')
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount('/static', StaticFiles(directory=STATIC_DIR), name='static')

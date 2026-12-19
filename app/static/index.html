@@ -36,8 +36,10 @@
         <button type="submit" class="btn btn-primary btn-full">Đăng nhập vào hệ thống</button>
 
         <div class="demo-box">
-          <div class="demo-title">Đăng nhập nhanh tài khoản mẫu (mật khẩu: <code>demo123</code>):</div>
+          <div class="demo-title">Doanh nghiệp: đăng nhập nhanh tài khoản mẫu (mật khẩu: <code>demo123</code>):</div>
           <div id="demo-buttons" class="demo-buttons"></div>
+          <div class="demo-title" style="margin-top:10px;">Chuyên viên ngân hàng (RM): tài khoản mẫu (mật khẩu: <code>demo123</code>):</div>
+          <div id="rm-demo-buttons" class="demo-buttons"></div>
         </div>
       </form>
 
@@ -504,10 +506,47 @@
             <button type="button" id="btn-run-analyze" class="btn btn-accent">Chạy Phân tích mới nhất</button>
           </div>
 
+          <div id="review-box"></div>
+
           <div id="analysis-output" class="analysis-container">
-            <div class="empty-state">Bấm <strong>"Chạy Phân tích mới nhất"</strong> để hệ thống kiểm tra độ hoàn thiện hồ sơ, dòng tiền 26 tuần và đề xuất phương án tài trợ.</div>
+            <div class="empty-state">Bấm <strong>"Chạy Phân tích mới nhất"</strong> để hệ thống kiểm tra độ hoàn thiện hồ sơ và dòng tiền 26 tuần. Nếu hồ sơ đủ dữ liệu, phương án tài trợ sẽ được gửi chuyên viên ngân hàng (RM) xem xét trước khi hiển thị cho bạn.</div>
           </div>
         </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- VIEW 3: CỔNG CHUYÊN VIÊN NGÂN HÀNG (RM) -->
+  <div id="rm-view" class="portal-layout hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="sme-badge rm-badge">RM</div>
+        <div>
+          <h2 id="rm-name">Chuyên viên ngân hàng</h2>
+          <span class="subtext">Cổng duyệt phương án vốn lưu động • Tài khoản: <strong id="rm-username"></strong></span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button id="rm-btn-refresh" class="btn btn-outline">Tải lại danh sách</button>
+        <button id="rm-btn-logout" class="btn btn-outline">Đăng xuất</button>
+      </div>
+    </header>
+    <div class="rm-body">
+      <aside class="rm-queue">
+        <div class="field">
+          <label>Lọc theo trạng thái</label>
+          <select id="rm-filter">
+            <option value="">Tất cả</option>
+            <option value="cho_rm_duyet">Chờ duyệt</option>
+            <option value="rm_da_duyet">Đã duyệt</option>
+            <option value="can_bo_sung_ho_so">Yêu cầu bổ sung</option>
+            <option value="rm_tu_choi">Đã từ chối</option>
+          </select>
+        </div>
+        <div id="rm-queue-list" class="rm-queue-list"></div>
+      </aside>
+      <section id="rm-detail" class="rm-detail">
+        <div class="empty-state">Chọn một hồ sơ trong danh sách bên trái để xem phương án và quyết định.</div>
       </section>
     </div>
   </div>

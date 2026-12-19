@@ -75,8 +75,21 @@ Khi doanh nghiệp muốn bổ sung hoặc chỉnh sửa thông tin hồ sơ nga
 
 ---
 
+## Vai trò, đồng ý của doanh nghiệp và luồng RM duyệt
+
+- **Đồng ý và CIC:** trước khi phân tích, doanh nghiệp phải đồng ý chia sẻ dữ liệu cho ngân hàng và ủy quyền tra cứu CIC (popup xác nhận trên Web App). Nhóm nợ CIC và nợ quá hạn do ngân hàng tra cứu sau bước này, không hỏi và không nhập tay.
+- **Hai vai trò:**
+  - **Doanh nghiệp (SME):** cập nhật hồ sơ, bấm Phân tích, xem kết quả chất lượng hồ sơ. Doanh nghiệp thấy ngay top 3 gói do hệ thống chọn dưới dạng **đề xuất tạm thời**. Trong lúc chờ, giao diện hiện trạng thái "chờ RM duyệt". Khi RM phản hồi, trạng thái (duyệt, yêu cầu bổ sung, từ chối) và ghi chú của RM hiện cùng các gói. Bản gửi RM gồm các gói vay và thông tin doanh nghiệp, không kèm lời AI giải thích dành cho doanh nghiệp.
+  - **RM:** xem hàng chờ, xem top 3 phương án hệ thống chọn, quyết định Duyệt / Yêu cầu bổ sung / Từ chối kèm lý do hoặc ghi chú gửi doanh nghiệp, và dùng chatbot nghiệp vụ.
+- **Chatbot RM** (`rm_chatbot.py`): khớp câu hỏi thường gặp trước (đáp án soạn sẵn trong `rm_faq.py`), nếu không khớp thì chọn tối đa 2 mô-đun trong `rm/` (`rm-ranking`, `rm-eligibility`, `rm-cashflow`, `rm-profile`, `rm-decision`) và chỉ nạp dữ liệu của các mô-đun đó. Không nạp tất cả mô-đun cho mỗi câu hỏi.
+- **Văn phong theo vai trò:** giải thích cho SME dùng ngôn ngữ đời thường và không chép mã kỹ thuật. Giải thích cho RM vẫn dễ hiểu nhưng giữ mã (ví dụ R05) kèm lời giải thích và số liệu đầy đủ.
+
+---
+
 ## Rào chắn an toàn bắt buộc (Guardrails)
 
 - **Chỉ là dự thảo nội bộ cho RM:** Luôn nêu rõ trạng thái `DRAFT_RM_REVIEW_REQUIRED` (`loan_approved = 0`). Tuyệt đối không kết luận doanh nghiệp "đã được duyệt vay" hay "chắc chắn được giải ngân".
 - **Thiếu hụt cơ cấu (`thieu_hut_co_cau = 1`):** Khi biên lợi nhuận gộp thấp hơn tỷ lệ OPEX/doanh thu và nhu cầu vốn vượt OPEX tháng, phải khuyến nghị tái cơ cấu chi phí/biên gộp, không khuyến nghị vay vốn lưu động để bù lỗ vận hành.
+- **Đề xuất tạm thời:** khi RM chưa duyệt, mọi lời diễn giải gửi doanh nghiệp phải nói rõ đây là đề xuất tạm thời, có thể thay đổi sau khi RM xem xét.
+- **Chỉ RM mới quyết định duyệt:** AI và chatbot không tự duyệt, từ chối hay cam kết thay RM. Không sửa dữ liệu hồ sơ, không đổi thứ hạng do hệ thống tính.
 - **Không che giấu rủi ro Stress Test:** Khi `stress_risk = 1`, bắt buộc cảnh báo khả năng thiếu hụt dòng tiền nếu thu giảm 5% / chi tăng 5% hoặc khoản thu định danh bị trễ 14 ngày.

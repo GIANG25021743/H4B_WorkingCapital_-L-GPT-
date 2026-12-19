@@ -190,7 +190,27 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH, schema_path: Path | str = SCH
     schema_sql = Path(schema_path).read_text(encoding='utf-8')
     with connect(path) as conn:
         conn.executescript(schema_sql)
+        _seed_demo_rm(conn)
     return path
+
+
+DEMO_RM_ACCOUNTS = (
+    ('rm01', 'Nguyễn Minh Anh (RM demo)'),
+    ('rm02', 'Trần Quốc Bảo (RM demo)'),
+)
+
+
+def _seed_demo_rm(conn: sqlite3.Connection) -> None:
+    """Tạo sẵn tài khoản RM demo nếu bảng còn trống (mật khẩu demo123)."""
+    if conn.execute('SELECT COUNT(*) FROM rm_accounts').fetchone()[0]:
+        return
+    now = _now_iso()
+    with conn:
+        for uname, name in DEMO_RM_ACCOUNTS:
+            conn.execute(
+                'INSERT INTO rm_accounts (username, password_hash, ho_ten, created_at) VALUES (?, ?, ?, ?)',
+                (uname, hash_password(DEMO_DEFAULT_PASSWORD), name, now),
+            )
 
 
 def seed_products_only(
@@ -225,6 +245,9 @@ def seed_from_csv(
             with conn:
                 conn.execute('PRAGMA foreign_keys = OFF;')
                 for tbl in (
+                    'rm_reviews',
+                    'rm_sessions',
+                    'rm_accounts',
                     'sme_consents',
                     'sme_sessions',
                     'sme_accounts',
@@ -591,6 +614,176 @@ def logout_session(
                 )
                 return cur.rowcount
     return 0
+
+
+def login_rm_account(
+    username: str,
+    password: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Đăng nhập tài khoản RM và tạo phiên. Raise PermissionError nếu sai thông tin."""
+    uname = str(username or '').strip().lower()
+    pw = str(password or '')
+    if not uname or not pw:
+        raise ValueError('Vui lòng nhập tên đăng nhập và mật khẩu.')
+    now = _now_iso()
+    with connect(db_path) as conn:
+        acc = conn.execute('SELECT * FROM rm_accounts WHERE lower(username) = ?', (uname,)).fetchone()
+        if not acc or not verify_password(pw, acc['password_hash']):
+            raise PermissionError('Sai tên đăng nhập hoặc mật khẩu.')
+        token = secrets.token_urlsafe(32)
+        expires = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        with conn:
+            conn.execute(
+                'INSERT INTO rm_sessions (session_token, rm_id, username, created_at, expires_at, is_active) '
+                'VALUES (?, ?, ?, ?, ?, 1)',
+                (token, acc['rm_id'], acc['username'], now, expires),
+            )
+    return {
+        'role': 'rm',
+        'rm_id': acc['rm_id'],
+        'username': acc['username'],
+        'ho_ten': acc['ho_ten'],
+        'session_token': token,
+        'expires_at': expires,
+    }
+
+
+def verify_rm_session(session_token: str, db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any]:
+    tok = str(session_token or '').strip()
+    if not tok:
+        raise PermissionError('Chưa đăng nhập (thiếu session token).')
+    with connect(db_path) as conn:
+        row = conn.execute(
+            'SELECT s.session_token, s.rm_id, s.username, s.expires_at, a.ho_ten '
+            'FROM rm_sessions s JOIN rm_accounts a ON a.rm_id = s.rm_id '
+            'WHERE s.session_token = ? AND s.is_active = 1 AND s.expires_at > ?',
+            (tok, _now_iso()),
+        ).fetchone()
+    if not row:
+        raise PermissionError('Phiên đăng nhập RM không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.')
+    return dict(row)
+
+
+def logout_rm_session(session_token: str, db_path: Path | str = DEFAULT_DB_PATH) -> int:
+    with connect(db_path) as conn:
+        with conn:
+            return conn.execute(
+                'UPDATE rm_sessions SET is_active = 0 WHERE session_token = ?', (session_token,)
+            ).rowcount
+
+
+REVIEW_PENDING = 'cho_rm_duyet'
+REVIEW_DECISIONS = {
+    'duyet': 'rm_da_duyet',
+    'tu_choi': 'rm_tu_choi',
+    'bo_sung': 'can_bo_sung_ho_so',
+}
+
+
+def _review_to_dict(row: sqlite3.Row, with_snapshot: bool = True) -> dict[str, Any]:
+    out = dict(row)
+    snap = json.loads(out.pop('snapshot_json'))
+    if with_snapshot:
+        out['snapshot'] = snap
+    return out
+
+
+def submit_review(sme_id: str, snapshot: dict[str, Any], db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any]:
+    """Gửi phương án cho RM. Nếu hồ sơ đang chờ duyệt thì cập nhật bản chụp mới, không tạo bản trùng."""
+    sid = str(sme_id).strip()
+    now = _now_iso()
+    payload = json.dumps(snapshot, ensure_ascii=False)
+    with connect(db_path) as conn:
+        with conn:
+            last = conn.execute(
+                'SELECT review_id, status FROM rm_reviews WHERE sme_id = ? ORDER BY review_id DESC LIMIT 1',
+                (sid,),
+            ).fetchone()
+            if last and last['status'] == REVIEW_PENDING:
+                rid = last['review_id']
+                conn.execute(
+                    'UPDATE rm_reviews SET snapshot_json = ?, submitted_at = ? WHERE review_id = ?',
+                    (payload, now, rid),
+                )
+            else:
+                rid = conn.execute(
+                    'INSERT INTO rm_reviews (sme_id, status, snapshot_json, submitted_at) VALUES (?, ?, ?, ?)',
+                    (sid, REVIEW_PENDING, payload, now),
+                ).lastrowid
+        return _review_to_dict(conn.execute('SELECT * FROM rm_reviews WHERE review_id = ?', (rid,)).fetchone())
+
+
+def get_latest_review(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any] | None:
+    with connect(db_path) as conn:
+        row = conn.execute(
+            'SELECT * FROM rm_reviews WHERE sme_id = ? ORDER BY review_id DESC LIMIT 1', (str(sme_id).strip(),)
+        ).fetchone()
+        return _review_to_dict(row) if row else None
+
+
+def list_reviews(status: str | None = None, db_path: Path | str = DEFAULT_DB_PATH) -> list[dict[str, Any]]:
+    """Danh sách hồ sơ cho RM (chỉ bản mới nhất của mỗi doanh nghiệp), mới gửi xếp trước."""
+    sql = (
+        'SELECT r.*, p.ten_doanh_nghiep FROM rm_reviews r '
+        'JOIN sme_profiles p ON p.sme_id = r.sme_id '
+        'WHERE r.review_id = (SELECT MAX(review_id) FROM rm_reviews WHERE sme_id = r.sme_id)'
+    )
+    params: list[Any] = []
+    if status:
+        sql += ' AND r.status = ?'
+        params.append(status)
+    sql += ' ORDER BY (r.status = ?) DESC, r.submitted_at DESC'
+    params.append(REVIEW_PENDING)
+    with connect(db_path) as conn:
+        out = []
+        for row in conn.execute(sql, params).fetchall():
+            d = _review_to_dict(row)
+            snap = d.pop('snapshot')
+            top = (snap.get('ranking') or [{}])[0]
+            d['tom_tat'] = {
+                'ket_luan_an_toan': snap.get('ket_luan_an_toan'),
+                'goi_hang_1': top.get('ma_san_pham', ''),
+                'nhu_cau_von_vnd': snap.get('nhu_cau_von_vnd'),
+            }
+            out.append(d)
+        return out
+
+
+def decide_review(
+    review_id: int,
+    rm_username: str,
+    rm_ho_ten: str,
+    decision: str,
+    ghi_chu_gui_sme: str = '',
+    ghi_chu_noi_bo: str = '',
+    db_path: Path | str = DEFAULT_DB_PATH,
+    expected_submitted_at: str | None = None,
+) -> dict[str, Any]:
+    """RM duyệt / từ chối / yêu cầu bổ sung. Từ chối và yêu cầu bổ sung bắt buộc có lý do gửi doanh nghiệp."""
+    if decision not in REVIEW_DECISIONS:
+        raise ValueError('Quyết định không hợp lệ.')
+    note_sme = str(ghi_chu_gui_sme or '').strip()
+    note_internal = str(ghi_chu_noi_bo or '').strip()
+    if len(note_sme) > 2000 or len(note_internal) > 2000:
+        raise ValueError('Ghi chú tối đa 2000 ký tự.')
+    if decision in ('tu_choi', 'bo_sung') and len(note_sme) < 5:
+        raise ValueError('Vui lòng nhập lý do gửi doanh nghiệp (tối thiểu 5 ký tự).')
+    with connect(db_path) as conn:
+        row = conn.execute('SELECT * FROM rm_reviews WHERE review_id = ?', (review_id,)).fetchone()
+        if not row:
+            raise KeyError('Không tìm thấy hồ sơ cần duyệt.')
+        if row['status'] != REVIEW_PENDING:
+            raise ValueError('Hồ sơ này đã được xử lý hoặc đã được doanh nghiệp gửi lại bản mới.')
+        if expected_submitted_at and row['submitted_at'] != expected_submitted_at:
+            raise ValueError('Doanh nghiệp vừa cập nhật phương án. Vui lòng tải lại hồ sơ trước khi quyết định.')
+        with conn:
+            conn.execute(
+                'UPDATE rm_reviews SET status = ?, decided_at = ?, rm_username = ?, rm_ho_ten = ?, '
+                'ghi_chu_gui_sme = ?, ghi_chu_noi_bo = ? WHERE review_id = ?',
+                (REVIEW_DECISIONS[decision], _now_iso(), rm_username, rm_ho_ten, note_sme, note_internal, review_id),
+            )
+        return _review_to_dict(conn.execute('SELECT * FROM rm_reviews WHERE review_id = ?', (review_id,)).fetchone())
 
 
 def update_sme_profile_section(

@@ -141,6 +141,7 @@ def build_ranking(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH, auto_seed:
             for k in ('completeness_pct', 'missing_critical_items', 'weakness_and_warning_items')
         },
         'ho_so_chung_con_thieu': r['recommendation_draft']['ho_so_chung_con_thieu'],
+        'nguon_tra_no_engine': r['recommendation_draft'].get('repayment_sources', ''),
         'phuong_an_phi_tin_dung': r['recommendation_draft']['phuong_an_phi_tin_dung'],
         'muc_an_toan_vnd': summary['muc_an_toan_btc_vnd'],
         'nhu_cau_von_vnd': summary['nhu_cau_von_btc_vnd'],

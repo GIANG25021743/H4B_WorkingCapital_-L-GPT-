@@ -214,3 +214,39 @@ CREATE INDEX IF NOT EXISTS idx_ar_sme ON accounts_receivable(sme_id);
 CREATE INDEX IF NOT EXISTS idx_orders_sme ON sales_orders(sme_id);
 CREATE INDEX IF NOT EXISTS idx_docs_sme ON credit_file_items(sme_id);
 CREATE INDEX IF NOT EXISTS idx_runs_sme ON case_analysis_runs(sme_id, analyzed_at);
+
+-- Tài khoản và phiên đăng nhập của RM (chuyên viên quan hệ khách hàng ngân hàng)
+CREATE TABLE IF NOT EXISTS rm_accounts (
+    rm_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE CHECK (length(trim(username)) > 0),
+    password_hash TEXT NOT NULL,
+    ho_ten TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rm_sessions (
+    session_token TEXT PRIMARY KEY,
+    rm_id INTEGER NOT NULL REFERENCES rm_accounts(rm_id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+);
+
+-- Hồ sơ phương án gửi RM duyệt. snapshot_json là bản chụp top 3 phương án tại thời điểm gửi.
+-- ghi_chu_gui_sme: lý do/ghi chú RM gửi doanh nghiệp. ghi_chu_noi_bo: chỉ RM thấy.
+CREATE TABLE IF NOT EXISTS rm_reviews (
+    review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'cho_rm_duyet'
+        CHECK (status IN ('cho_rm_duyet', 'rm_da_duyet', 'rm_tu_choi', 'can_bo_sung_ho_so')),
+    snapshot_json TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    decided_at TEXT NOT NULL DEFAULT '',
+    rm_username TEXT NOT NULL DEFAULT '',
+    rm_ho_ten TEXT NOT NULL DEFAULT '',
+    ghi_chu_gui_sme TEXT NOT NULL DEFAULT '',
+    ghi_chu_noi_bo TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_rm_reviews_sme ON rm_reviews(sme_id, review_id);
+CREATE INDEX IF NOT EXISTS idx_rm_reviews_status ON rm_reviews(status);

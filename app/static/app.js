@@ -1,5 +1,9 @@
 const state = {
   token: localStorage.getItem('wc_session_token') || '',
+  role: localStorage.getItem('wc_role') || 'sme',
+  review: null,
+  reviewTimer: null,
+  rm: { items: [], selected: null, detail: null, chat: [], suggestions: [], filter: '' },
   meta: null,
   bundle: null,
   weeklyRows: [],
@@ -120,12 +124,22 @@ async function apiFetch(path, options = {}) {
   return data;
 }
 
-function setSession(token) {
+function setSession(token, role) {
+  stopReviewPolling();
   state.token = token || '';
-  if (state.token) localStorage.setItem('wc_session_token', state.token);
-  else localStorage.removeItem('wc_session_token');
+  if (role) state.role = role;
+  if (state.token) {
+    localStorage.setItem('wc_session_token', state.token);
+    localStorage.setItem('wc_role', state.role);
+  } else {
+    localStorage.removeItem('wc_session_token');
+    localStorage.removeItem('wc_role');
+    state.review = null;
+  }
+  const isRm = state.role === 'rm';
   document.getElementById('auth-view').classList.toggle('hidden', Boolean(state.token));
-  document.getElementById('portal-view').classList.toggle('hidden', !state.token);
+  document.getElementById('portal-view').classList.toggle('hidden', !state.token || isRm);
+  document.getElementById('rm-view').classList.toggle('hidden', !state.token || !isRm);
 }
 
 function populateSelect(el, items, valueKey = null, labelKey = null, keepFirst = true) {
@@ -150,13 +164,17 @@ async function initMeta() {
   demoWrap.innerHTML = state.meta.demo_accounts.map((d) =>
     `<button type="button" class="demo-chip" data-user="${d.username}" data-pw="${d.password}">${d.sme_id}</button>`
   ).join('');
-  demoWrap.querySelectorAll('.demo-chip').forEach((btn) => {
+  const rmWrap = document.getElementById('rm-demo-buttons');
+  rmWrap.innerHTML = (state.meta.rm_demo_accounts || []).map((d) =>
+    `<button type="button" class="demo-chip" data-user="${esc(d.username)}" data-pw="${esc(d.password)}" title="${esc(d.ho_ten)}">${esc(d.username)}</button>`
+  ).join('');
+  [demoWrap, rmWrap].forEach((wrap) => wrap.querySelectorAll('.demo-chip').forEach((btn) => {
     btn.addEventListener('click', async () => {
       document.getElementById('login-username').value = btn.dataset.user;
       document.getElementById('login-password').value = btn.dataset.pw;
       await doLogin(btn.dataset.user, btn.dataset.pw);
     });
-  });
+  }));
 }
 
 async function doLogin(username, password) {
@@ -165,9 +183,14 @@ async function doLogin(username, password) {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     });
-    setSession(res.session_token);
-    await loadBundle();
-    showToast(`Đã đăng nhập: ${res.ten_doanh_nghiep} (${res.sme_id})`);
+    setSession(res.session_token, res.role || 'sme');
+    if (res.role === 'rm') {
+      await loadRmPortal();
+      showToast(`Đã đăng nhập RM: ${res.ho_ten}`);
+    } else {
+      await loadBundle();
+      showToast(`Đã đăng nhập: ${res.ten_doanh_nghiep} (${res.sme_id})`);
+    }
   } catch (err) {
     showToast(err.message, true);
   }
@@ -374,12 +397,12 @@ async function loadBundle() {
   renderOrdersTable();
   renderDocsList();
   updateHeaderAndDots(data, data.profile_audit);
+  await refreshReview(true);
 }
 
 function renderAnalysisResult(res) {
   const out = document.getElementById('analysis-output');
   const audit = res.profile_audit;
-  const rec = res.recommendation_draft;
   const sum = res.cashflow_forecast && res.cashflow_forecast.summary;
 
   let auditHtml = '';
@@ -432,85 +455,7 @@ function renderAnalysisResult(res) {
     `;
   }
 
-  const decHtml = `
-    <div class="card-form">
-      <div class="flex-between">
-        <h4 style="margin:0;">Kết luận sơ bộ cho chuyên viên: <strong>${esc(decisionText(rec.quyet_dinh_so_bo))}</strong></h4>
-        <span class="tag tag-warn">${esc(statusText(rec.trang_thai))} · chưa phải phê duyệt vay</span>
-      </div>
-      <div class="grid-3" style="margin-top:12px;">
-        <div><strong>Sản phẩm đề xuất:</strong> ${rec.san_pham_de_xuat || '<em>Chưa có phương án đạt toàn bộ cổng an toàn</em>'}</div>
-        <div><strong>Số tiền tài trợ dự kiến:</strong> ${rec.so_tien_vnd ? fmtVnd(rec.so_tien_vnd) : '—'}</div>
-        <div><strong>Chi phí ước tính:</strong> ${rec.chi_phi_vnd !== '' ? fmtVnd(rec.chi_phi_vnd) : '—'}</div>
-      </div>
-      <div class="grid-2" style="margin-top:10px;">
-        <div><strong>Nguồn trả nợ dự kiến:</strong> ${sourcesText(rec.repayment_sources)}</div>
-        <div><strong>Rủi ro Stress Test (-5% thu/+5% chi hoặc trễ 14 ngày):</strong> ${rec.stress_risk === 1 ? '<span class="tag tag-warn">Cần biện pháp giảm thiểu rủi ro</span>' : (rec.stress_risk === 0 ? '<span class="tag tag-pass">An toàn</span>' : '—')}</div>
-      </div>
-      <p style="margin:10px 0 0;"><strong>Khuyến nghị hành động / Phi tín dụng:</strong> ${rec.phuong_an_phi_tin_dung}</p>
-      ${rec.ho_so_chung_con_thieu ? `<p style="margin:6px 0 0;color:#92400e;"><strong>Giấy tờ chung còn thiếu:</strong> ${rec.ho_so_chung_con_thieu}</p>` : ''}
-      ${rec.product_docs_to_verify ? `<p style="margin:6px 0 0;color:#1e3a8a;"><strong>Chứng từ sản phẩm RM cần xác minh:</strong> ${rec.product_docs_to_verify}</p>` : ''}
-    </div>
-  `;
-
-  let eligHtml = '';
-  const allElig = [...(res.eligibility.eligible_products || []), ...(res.eligibility.rejected_in_scope_products || [])];
-  if (allElig.length) {
-    eligHtml = `
-      <div class="card-form">
-        <h4 style="margin:0 0 10px;">Sàng lọc điều kiện sản phẩm (${res.eligibility.eligible_count}/${res.eligibility.in_scope_total} sản phẩm đạt, phạm vi tư vấn: ${esc(SCOPE_TEXT[res.eligibility.advisory_scope] || res.eligibility.advisory_scope)})</h4>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr><th>Mã SP</th><th>Tên sản phẩm</th><th>Nhà cung cấp</th><th>Kết quả</th><th>Lý do</th></tr>
-            </thead>
-            <tbody>
-              ${allElig.map((e) => `
-                <tr>
-                  <td><code>${e.ma_san_pham}</code></td>
-                  <td>${e.ten_san_pham || ''}</td>
-                  <td>${e.nha_cung_cap}</td>
-                  <td>${e.phu_hop ? '<span class="tag tag-pass">Đạt điều kiện</span>' : `<span class="tag tag-fail">Không đạt: ${esc(ruleText(e.rule_dau_tien))}</span>`}</td>
-                  <td>${e.tat_ca_ly_do || e.ly_do}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  }
-
-  let evalHtml = '';
-  if (res.financing_evaluations && res.financing_evaluations.length) {
-    evalHtml = `
-      <div class="card-form">
-        <h4 style="margin:0 0 10px;">Chi tiết chấm điểm và kiểm tra an toàn sau khi vay</h4>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr><th>Mã SP</th><th>Số tiền (VND)</th><th>Lãi suất</th><th>Chi phí (VND)</th><th>Điểm</th><th>Kiểm tra an toàn</th><th>Vấn đề cần xử lý</th></tr>
-            </thead>
-            <tbody>
-              ${res.financing_evaluations.map((ev) => `
-                <tr>
-                  <td><code>${ev.ma_san_pham}</code></td>
-                  <td>${fmtVnd(ev.so_tien_tai_tro_vnd)}</td>
-                  <td>${(Number(ev.lai_suat_nam) * 100).toFixed(2)}%/năm</td>
-                  <td>${fmtVnd(ev.chi_phi_uoc_tinh_vnd)}</td>
-                  <td><strong>${ev.diem}</strong></td>
-                  <td>${ev.dat_danh_gia_so_bo ? '<span class="tag tag-pass">Đạt</span>' : '<span class="tag tag-fail">Chưa đạt</span>'}</td>
-                  <td>${blockersHtml(ev.safety_blockers)}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  }
-
-  out.innerHTML = auditHtml + kpiHtml + decHtml + '<div id="advisor-box"></div>' + evalHtml + eligHtml;
+  out.innerHTML = auditHtml + kpiHtml;
 }
 
 // ---------- Xếp hạng gói vay & tư vấn AI ----------
@@ -597,7 +542,7 @@ function renderAdvisorBox(rk, advice) {
   box.innerHTML = `
     <div class="card-form">
       <div class="flex-between">
-        <h4 style="margin:0;">Xếp hạng gói vay theo số liệu doanh nghiệp</h4>
+        <h4 style="margin:0;">${state.review && state.review.status === 'rm_da_duyet' ? 'Phương án RM đã duyệt' : state.review && state.review.status === 'rm_tu_choi' ? 'Phương án RM đã từ chối' : 'Đề xuất tạm thời (chưa được RM duyệt)'}</h4>
         <span class="tag ${verdictCls}">${hz(verdictText)}</span>
       </div>
       <p class="subtext" style="margin:6px 0 10px;">Xếp theo nhóm mức phủ nhu cầu, rồi theo điểm (chi phí, tiến độ, kỳ hạn). Thứ hạng do hệ thống tính, AI không thay đổi.</p>
@@ -606,7 +551,7 @@ function renderAdvisorBox(rk, advice) {
       ${table}
       <div class="form-actions" style="justify-content:flex-start;gap:10px;margin-top:12px;">
         <button type="button" id="btn-ask-ai" class="btn btn-accent">${ai ? 'Hỏi lại AI' : 'Nhờ AI giải thích & đề xuất giải pháp'}</button>
-        <span class="subtext">Khi bấm, số liệu tài chính của doanh nghiệp sẽ được gửi tới dịch vụ AI bên ngoài (Google Gemini).</span>
+        <span class="subtext">Lời giải thích AI chỉ để bạn xem, không gửi cho RM. Khi bấm, số liệu tài chính đã ẩn danh sẽ được gửi tới dịch vụ AI bên ngoài (Google Gemini).</span>
       </div>
       ${aiHtml}
     </div>`;
@@ -619,7 +564,7 @@ async function loadRanking() {
   box.innerHTML = '<div class="empty-state">Đang tải bảng xếp hạng gói vay...</div>';
   try {
     state.ranking = await apiFetch('/api/me/ranking');
-    renderAdvisorBox(state.ranking, null);
+    renderAdvisorBox(state.ranking, state.advice || null);
   } catch (err) {
     box.innerHTML = `<div class="alert-card alert-err">${esc(err.message)}</div>`;
   }
@@ -632,6 +577,7 @@ async function askAdvisor() {
   try {
     const advice = await apiFetch('/api/me/advise', { method: 'POST' });
     state.ranking = advice.engine || state.ranking;
+    state.advice = advice;
     renderAdvisorBox(state.ranking, advice);
   } catch (err) {
     showToast(err.message, true);
@@ -670,9 +616,11 @@ async function runAnalysisWithConsent() {
     await loadBundle();
     switchTab('tab-analysis');
     renderAnalysisResult(res);
-    loadRanking();
+    applyReview(res.review);
     updateHeaderAndDots(state.bundle, res.profile_audit);
-    showToast('Đã hoàn tất phân tích hồ sơ!');
+    showToast(res.review && res.review.status === 'cho_rm_duyet'
+      ? 'Đã gửi phương án cho RM xem xét.'
+      : 'Đã hoàn tất phân tích hồ sơ!');
   } catch (err) {
     out.innerHTML = `<div class="alert-card alert-err">${err.message}</div>`;
     showToast(err.message, true);
@@ -716,7 +664,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           tinh_thanh: document.getElementById('reg-tinh').value,
         }),
       });
-      setSession(res.session_token);
+      setSession(res.session_token, 'sme');
       await loadBundle();
       showToast(`Đã tạo tài khoản mới: ${res.sme_id}. Hãy cập nhật hồ sơ của bạn!`);
     } catch (err) {
@@ -724,10 +672,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  document.getElementById('btn-logout').addEventListener('click', async () => {
+  const doLogout = async () => {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setSession('');
     showToast('Đã đăng xuất.');
+  };
+  document.getElementById('btn-logout').addEventListener('click', doLogout);
+  document.getElementById('rm-btn-logout').addEventListener('click', doLogout);
+  document.getElementById('rm-btn-refresh').addEventListener('click', () => loadRmQueue());
+  document.getElementById('rm-filter').addEventListener('change', (e) => {
+    state.rm.filter = e.target.value;
+    loadRmQueue();
   });
 
   // Sidebar navigation
@@ -893,10 +848,343 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Restore session if token exists
   if (state.token) {
     try {
-      setSession(state.token);
-      await loadBundle();
+      setSession(state.token, state.role);
+      if (state.role === 'rm') await loadRmPortal();
+      else await loadBundle();
     } catch {
       setSession('');
     }
   }
 });
+
+// ---------- Doanh nghiệp: trạng thái RM duyệt ----------
+const fmtTime = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN');
+};
+
+function stopReviewPolling() {
+  if (state.reviewTimer) clearInterval(state.reviewTimer);
+  state.reviewTimer = null;
+}
+
+function applyReview(review) {
+  const box = document.getElementById('review-box');
+  if (!box) return;
+  stopReviewPolling();
+  if (!state.review || !review || state.review.submitted_at !== review.submitted_at) state.advice = null;
+  state.review = review || { status: 'chua_gui' };
+  const pkgBox = '<div id="advisor-box"></div>';
+  const st = state.review.status;
+  const note = state.review.ghi_chu_gui_sme
+    ? `<div class="rm-note-box"><strong>Ghi chú của RM${state.review.rm_ho_ten ? ` (${esc(state.review.rm_ho_ten)})` : ''}:</strong><br>${esc(state.review.ghi_chu_gui_sme)}</div>`
+    : '';
+
+  if (st === 'cho_rm_duyet') {
+    box.innerHTML = `
+      <div class="review-wait" role="status" aria-live="polite">
+        <div class="wait-orbit"><div class="ring"></div><div class="ring ring-2"></div><div class="core"></div></div>
+        <div class="wait-text">
+          <h4>Đang chờ chuyên viên ngân hàng (RM) duyệt phương án</h4>
+          <p>Các phương án bên dưới là <strong>đề xuất tạm thời</strong>, đã gửi RM lúc ${esc(fmtTime(state.review.submitted_at))} và có thể thay đổi sau khi RM xem xét. Trong lúc chờ, bạn vẫn có thể cập nhật hồ sơ.</p>
+          <div class="wait-dots"><span></span><span></span><span></span></div>
+          <div class="wait-bar"></div>
+        </div>
+      </div>${pkgBox}`;
+    state.reviewTimer = setInterval(() => refreshReview(false), 5000);
+  } else if (st === 'rm_da_duyet') {
+    box.innerHTML = `
+      <div class="alert-card alert-ok">
+        <strong>RM đã duyệt phương án</strong> lúc ${esc(fmtTime(state.review.decided_at))}.
+        <span class="subtext" style="display:block;margin-top:4px;">Đây là đề xuất để tiếp tục thẩm định, chưa phải cam kết cho vay.</span>
+        ${note}
+      </div>${pkgBox}`;
+  } else if (st === 'can_bo_sung_ho_so') {
+    box.innerHTML = `
+      <div class="alert-card alert-warn">
+        <strong>RM đề nghị bổ sung hồ sơ</strong> (${esc(fmtTime(state.review.decided_at))}). Sau khi cập nhật, bấm Phân tích để gửi lại. Các phương án bên dưới chưa được duyệt.
+        ${note}
+      </div>${pkgBox}`;
+  } else if (st === 'rm_tu_choi') {
+    box.innerHTML = `
+      <div class="alert-card alert-err">
+        <strong>RM đã từ chối phương án này</strong> (${esc(fmtTime(state.review.decided_at))}). Bạn có thể cải thiện hồ sơ rồi bấm Phân tích để gửi lại.
+        ${note || '<div class="subtext" style="margin-top:6px;">RM không ghi lý do.</div>'}
+      </div>${pkgBox}`;
+  } else {
+    box.innerHTML = '';
+    return;
+  }
+  loadRanking();
+}
+async function refreshReview(force) {
+  try {
+    const r = await apiFetch('/api/me/review');
+    const prev = state.review;
+    const changed = !prev || r.status !== prev.status || r.submitted_at !== prev.submitted_at;
+    if (force || changed) {
+      applyReview(r);
+      if (!force && prev && prev.status === 'cho_rm_duyet' && r.status !== 'cho_rm_duyet') {
+        showToast('RM đã phản hồi hồ sơ của bạn!');
+      }
+    }
+  } catch { /* lỗi mạng tạm thời: lần kiểm tra sau sẽ thử lại */ }
+}
+
+// ---------- Cổng RM ----------
+const REVIEW_TAG = {
+  cho_rm_duyet: ['Chờ duyệt', 'tag-warn'],
+  rm_da_duyet: ['Đã duyệt', 'tag-pass'],
+  can_bo_sung_ho_so: ['Yêu cầu bổ sung', 'tag-warn'],
+  rm_tu_choi: ['Đã từ chối', 'tag-fail'],
+};
+const NOTE_TEMPLATES = {
+  duyet: 'Đề nghị Quý doanh nghiệp chuẩn bị bản gốc các chứng từ đã kê khai để chuyên viên đối chiếu khi làm việc trực tiếp.',
+  bo_sung: 'Đề nghị bổ sung: [nêu giấy tờ/số liệu cần bổ sung]. Sau khi cập nhật hồ sơ, vui lòng bấm Phân tích để gửi lại.',
+  tu_choi: 'Hồ sơ hiện chưa đáp ứng điều kiện vì: [nêu lý do]. Quý doanh nghiệp có thể cải thiện các điểm trên và gửi lại hồ sơ.',
+};
+
+const tagHtml = (status) => {
+  const [text, cls] = REVIEW_TAG[status] || [status, 'tag-warn'];
+  return `<span class="tag ${cls}">${esc(text)}</span>`;
+};
+
+async function loadRmPortal() {
+  const me = await apiFetch('/api/rm/me');
+  document.getElementById('rm-name').textContent = me.ho_ten || me.username;
+  document.getElementById('rm-username').textContent = me.username;
+  state.rm.selected = null;
+  state.rm.detail = null;
+  document.getElementById('rm-detail').innerHTML = '<div class="empty-state">Chọn một hồ sơ trong danh sách bên trái để xem phương án và quyết định.</div>';
+  const sug = await apiFetch('/api/rm/chat/suggestions').catch(() => ({ items: [] }));
+  state.rm.suggestions = sug.items;
+  await loadRmQueue();
+}
+
+async function loadRmQueue() {
+  const list = document.getElementById('rm-queue-list');
+  try {
+    const q = state.rm.filter ? `?status=${encodeURIComponent(state.rm.filter)}` : '';
+    const res = await apiFetch(`/api/rm/queue${q}`);
+    state.rm.items = res.items;
+    if (!res.items.length) {
+      list.innerHTML = '<div class="empty-state">Chưa có hồ sơ nào.</div>';
+      return;
+    }
+    list.innerHTML = res.items.map((it) => `
+      <button type="button" class="rm-queue-item ${state.rm.selected === it.sme_id ? 'active' : ''}" data-sme="${esc(it.sme_id)}">
+        <span class="q-name">${esc(it.ten_doanh_nghiep)}</span>
+        <span class="q-meta">${esc(it.sme_id)} • gửi ${esc(fmtTime(it.submitted_at))}</span>
+        ${tagHtml(it.status)}
+      </button>`).join('');
+    list.querySelectorAll('.rm-queue-item').forEach((b) => b.addEventListener('click', () => openRmCase(b.dataset.sme)));
+  } catch (err) {
+    list.innerHTML = `<div class="alert-card alert-err">${esc(err.message)}</div>`;
+  }
+}
+
+async function openRmCase(smeId) {
+  try {
+    state.rm.selected = smeId;
+    state.rm.chat = [];
+    state.rm.detail = await apiFetch(`/api/rm/cases/${encodeURIComponent(smeId)}`);
+    renderRmDetail();
+    document.querySelectorAll('.rm-queue-item').forEach((b) => b.classList.toggle('active', b.dataset.sme === smeId));
+  } catch (err) { showToast(err.message, true); }
+}
+
+function renderRmDetail() {
+  const rv = state.rm.detail;
+  const d = rv.snapshot;
+  const cf = d.cashflow || {};
+  const [verdictText, verdictCls] = VERDICT_UI[d.ket_luan_an_toan] || [d.ket_luan_an_toan, 'tag-warn'];
+  const rows = (d.ranking || []).map((p) => `
+    <tr>
+      <td><strong>${esc(p.hang)}</strong></td>
+      <td><code>${esc(p.ma_san_pham)}</code><br><span class="subtext">${esc(p.nha_cung_cap)}</span></td>
+      <td>${esc(TIER_LABEL[p.nhom_phu] || p.nhom_phu)}<br><span class="subtext">Phủ ${(Number(p.ty_le_dap_ung) * 100).toFixed(0)}%</span></td>
+      <td>${fmtVnd(p.so_tien_tai_tro_vnd)}</td>
+      <td>${fmtVnd(p.chi_phi_uoc_tinh_vnd)}</td>
+      <td><strong>${esc(p.diem)}</strong></td>
+      <td>${p.stress_risk ? '<span class="tag tag-warn">Có rủi ro</span>' : '<span class="tag tag-pass">Ổn</span>'}</td>
+      <td>${blockersHtml(p.safety_blockers)}</td>
+    </tr>`).join('');
+  const rej = (d.rejected_eligibility || []).slice(0, 15).map((r) => `
+    <tr><td><code>${esc(r.ma_san_pham)}</code></td><td>${esc(r.rule_dau_tien)}: ${esc(ruleText(r.rule_dau_tien))}</td><td>${esc(r.tat_ca_ly_do || '')}</td></tr>`).join('');
+  const audit = d.profile_audit || {};
+  const warns = [...(audit.missing_critical_items || []).map((m) => `${m.label}: ${m.impact}`), ...(audit.weakness_and_warning_items || []).map((w) => w.message)];
+  const cred = d.ho_so_tin_dung || {};
+
+  const info = `
+    <div class="card-form">
+      <div class="flex-between">
+        <div>
+          <h3 style="margin:0;">${esc(d.ten_doanh_nghiep || rv.sme_id)}</h3>
+          <span class="subtext">${esc(rv.sme_id)} • gửi lúc ${esc(fmtTime(rv.submitted_at))}</span>
+        </div>
+        <div>${tagHtml(rv.status)} <span class="tag ${verdictCls}">${esc(verdictText)}</span></div>
+      </div>
+      ${(d.canh_bao_he_thong || []).map((w) => `<div class="alert-card alert-warn" style="margin-top:8px;">${hz(w)}</div>`).join('')}
+      <div class="kpi-grid" style="margin-top:12px;">
+        <div class="kpi-box"><div class="kpi-label">Nhu cầu vốn</div><div class="kpi-val">${fmtVnd(d.nhu_cau_von_vnd)}</div></div>
+        <div class="kpi-box"><div class="kpi-label">Đáy dòng tiền</div><div class="kpi-val ${cf.so_du_thap_nhat_vnd < 0 ? 'num-neg' : ''}">${fmtVnd(cf.so_du_thap_nhat_vnd)}<br><span class="subtext">Tuần ${esc(cf.tuan_so_du_thap_nhat ?? '—')}</span></div></div>
+        <div class="kpi-box"><div class="kpi-label">Mức an toàn</div><div class="kpi-val">${fmtVnd(d.muc_an_toan_vnd)}</div></div>
+        <div class="kpi-box"><div class="kpi-label">CIC / nợ quá hạn</div><div class="kpi-val">${cred.nhom_no_cic ?? '—'} / ${cred.no_qua_han === 1 || cred.no_qua_han === '1' ? 'Có' : 'Không'}</div></div>
+      </div>
+    </div>
+    <div class="card-form">
+      <h4 style="margin:0 0 8px;">Top ${(d.ranking || []).length} phương án hệ thống chọn (trên ${esc(d.so_goi_xep_hang ?? (d.ranking || []).length)} gói hợp lệ)</h4>
+      ${rows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Hạng</th><th>Gói</th><th>Nhóm phủ</th><th>Số tiền</th><th>Chi phí</th><th>Điểm</th><th>Stress test</th><th>Vấn đề cần xử lý</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p style="margin:0;">Không có gói nào để xếp hạng.</p>'}
+    </div>
+    ${warns.length ? `<div class="alert-card alert-warn"><strong>Hồ sơ hoàn thiện ${esc(audit.completeness_pct)}%, điểm cần lưu ý:</strong><ul style="margin:6px 0 0;padding-left:20px;">${warns.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+    ${rej ? `<div class="card-form"><h4 style="margin:0 0 8px;">Gói bị loại theo điều kiện sản phẩm</h4><div class="table-wrap"><table class="data-table"><thead><tr><th>Gói</th><th>Quy tắc đầu tiên</th><th>Chi tiết</th></tr></thead><tbody>${rej}</tbody></table></div></div>` : ''}`;
+
+  const pending = rv.status === 'cho_rm_duyet';
+  const decision = pending ? `
+    <div class="card-form rm-decision">
+      <h4 style="margin:0 0 8px;">Quyết định của RM</h4>
+      <div class="field">
+        <label>Lý do / ghi chú gửi doanh nghiệp <span class="subtext">(doanh nghiệp sẽ thấy; bắt buộc khi từ chối hoặc yêu cầu bổ sung)</span></label>
+        <textarea id="rm-note-sme" rows="4" maxlength="2000" placeholder="Ví dụ: Đề nghị bổ sung sao kê 12 tháng gần nhất..."></textarea>
+        <div class="chip-row">
+          <button type="button" class="chip" data-tpl="duyet">Mẫu: dặn chuẩn bị chứng từ</button>
+          <button type="button" class="chip" data-tpl="bo_sung">Mẫu: yêu cầu bổ sung</button>
+          <button type="button" class="chip" data-tpl="tu_choi">Mẫu: lý do từ chối</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>Ghi chú nội bộ <span class="subtext">(chỉ RM thấy)</span></label>
+        <textarea id="rm-note-internal" rows="2" maxlength="2000"></textarea>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-accent" data-decision="duyet">Duyệt và gửi doanh nghiệp</button>
+        <button type="button" class="btn btn-warn" data-decision="bo_sung">Yêu cầu bổ sung</button>
+        <button type="button" class="btn btn-danger" data-decision="tu_choi">Từ chối</button>
+      </div>
+    </div>` : `
+    <div class="card-form">
+      <h4 style="margin:0 0 8px;">Kết quả xử lý ${tagHtml(rv.status)}</h4>
+      <p class="subtext" style="margin:0;">${esc(rv.rm_ho_ten || rv.rm_username)} • ${esc(fmtTime(rv.decided_at))}</p>
+      ${rv.ghi_chu_gui_sme ? `<div class="rm-note-box"><strong>Gửi doanh nghiệp:</strong><br>${esc(rv.ghi_chu_gui_sme)}</div>` : ''}
+      ${rv.ghi_chu_noi_bo ? `<div class="rm-note-box"><strong>Nội bộ:</strong><br>${esc(rv.ghi_chu_noi_bo)}</div>` : ''}
+    </div>`;
+
+  const chat = `
+    <div class="card-form chat-panel">
+      <h4 style="margin:0;">Trợ lý nghiệp vụ</h4>
+      <span class="subtext">Trả lời dựa trên số liệu của hồ sơ này. Quyết định cuối cùng thuộc về RM.</span>
+      <div class="chip-row" id="chat-suggestions">
+        ${state.rm.suggestions.map((s) => `<button type="button" class="chip" data-q="${esc(s.cau_hoi)}">${esc(s.cau_hoi)}</button>`).join('')}
+      </div>
+      <div class="chat-log" id="chat-log"></div>
+      <div class="chat-input">
+        <textarea id="chat-text" rows="2" maxlength="1000" placeholder="Hỏi về xếp hạng, điều kiện bị loại, dòng tiền, hồ sơ..."></textarea>
+        <button type="button" class="btn btn-primary" id="chat-send">Gửi</button>
+      </div>
+    </div>`;
+
+  document.getElementById('rm-detail').innerHTML = `<div class="rm-grid"><div style="display:flex;flex-direction:column;gap:16px;min-width:0;">${info}</div><div style="display:flex;flex-direction:column;gap:16px;">${decision}${chat}</div></div>`;
+
+  document.querySelectorAll('.rm-decision [data-tpl]').forEach((b) => b.addEventListener('click', () => {
+    document.getElementById('rm-note-sme').value = NOTE_TEMPLATES[b.dataset.tpl];
+  }));
+  document.querySelectorAll('.rm-decision [data-decision]').forEach((b) => b.addEventListener('click', () => submitDecision(b.dataset.decision)));
+  document.querySelectorAll('#chat-suggestions [data-q]').forEach((b) => b.addEventListener('click', () => sendChat(b.dataset.q)));
+  document.getElementById('chat-send').addEventListener('click', () => sendChat());
+  document.getElementById('chat-text').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
+  });
+}
+
+const DECISION_LABEL = { duyet: 'DUYỆT', bo_sung: 'YÊU CẦU BỔ SUNG', tu_choi: 'TỪ CHỐI' };
+
+async function submitDecision(decision) {
+  const rv = state.rm.detail;
+  const noteSme = document.getElementById('rm-note-sme').value.trim();
+  if ((decision === 'tu_choi' || decision === 'bo_sung') && noteSme.length < 5) {
+    showToast('Vui lòng nhập lý do gửi doanh nghiệp (tối thiểu 5 ký tự).', true);
+    return;
+  }
+  if (!window.confirm(`Xác nhận ${DECISION_LABEL[decision]} hồ sơ ${rv.sme_id}?`)) return;
+  try {
+    state.rm.detail = await apiFetch(`/api/rm/cases/${encodeURIComponent(rv.sme_id)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({
+        review_id: rv.review_id,
+        submitted_at: rv.submitted_at,
+        decision,
+        ghi_chu_gui_sme: noteSme,
+        ghi_chu_noi_bo: document.getElementById('rm-note-internal').value.trim(),
+      }),
+    });
+    renderRmDetail();
+    loadRmQueue();
+    showToast('Đã gửi kết quả cho doanh nghiệp.');
+  } catch (err) { showToast(err.message, true); }
+}
+
+// Định dạng câu trả lời chatbot: **đậm**, gạch đầu dòng, xuống dòng (đã escape HTML trước).
+function chatHtml(text) {
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  const out = [];
+  let list = false;
+  String(text).split('\n').forEach((line) => {
+    if (/^\s*- /.test(line)) {
+      if (!list) { out.push('<ul>'); list = true; }
+      out.push(`<li>${inline(line.replace(/^\s*- /, ''))}</li>`);
+    } else {
+      if (list) { out.push('</ul>'); list = false; }
+      out.push(line.trim() ? `<div>${inline(line)}</div>` : '<div style="height:6px;"></div>');
+    }
+  });
+  if (list) out.push('</ul>');
+  return out.join('');
+}
+
+function appendChat(role, html, extraNode) {
+  const log = document.getElementById('chat-log');
+  const el = document.createElement('div');
+  el.className = `chat-msg ${role}`;
+  el.innerHTML = html;
+  if (extraNode) el.appendChild(extraNode);
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+async function sendChat(preset) {
+  const input = document.getElementById('chat-text');
+  const message = (preset || input.value).trim();
+  if (!message) return;
+  input.value = '';
+  const history = state.rm.chat.slice(-6);
+  state.rm.chat.push({ role: 'user', text: message });
+  appendChat('user', esc(message));
+  const pending = appendChat('bot', '<em>Đang soạn câu trả lời...</em>');
+  const sendBtn = document.getElementById('chat-send');
+  sendBtn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/rm/cases/${encodeURIComponent(state.rm.selected)}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message, history }),
+    });
+    state.rm.chat.push({ role: 'assistant', text: res.tra_loi });
+    const src = { soan_san: 'Đáp án soạn sẵn', ai: 'AI diễn giải từ số liệu hệ thống', he_thong: 'Thông báo hệ thống' }[res.nguon] || '';
+    const verify = (res.can_xac_minh || []).length
+      ? `<div style="margin-top:6px;"><strong>RM cần kiểm tra:</strong><ul>${res.can_xac_minh.map((v) => `<li>${esc(v)}</li>`).join('')}</ul></div>` : '';
+    pending.innerHTML = `${chatHtml(res.tra_loi)}${verify}<span class="src">${esc(src)}</span>`;
+    if (res.ban_nhap_ghi_chu && document.getElementById('rm-note-sme')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip';
+      btn.textContent = 'Chèn vào ghi chú gửi doanh nghiệp';
+      btn.addEventListener('click', () => { document.getElementById('rm-note-sme').value = res.ban_nhap_ghi_chu; });
+      pending.appendChild(btn);
+    }
+  } catch (err) {
+    pending.innerHTML = `<span style="color:#991b1b;">${esc(err.message)}</span>`;
+  } finally {
+    sendBtn.disabled = false;
+  }
+}
