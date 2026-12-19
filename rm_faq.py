@@ -277,9 +277,16 @@ def stress_test(d: dict[str, Any], q: str) -> Result:
         lines.append('Hồ sơ không có gói nào để chạy stress test.')
     for r in rows:
         flag = 'CÓ rủi ro thiếu hụt' if r.get('stress_risk') else 'chịu được cả hai kịch bản'
+        delay_status = r.get('delay_simulation_status')
+        if delay_status == 'INSUFFICIENT_DATA':
+            delay_txt = r.get('delay_simulation_note') or 'Không đủ dữ liệu lịch sử trả chậm thực tế của khách hàng để mô phỏng thu chậm.'
+        else:
+            avg_txt = f" ({r.get('delay_avg_days')})" if r.get('delay_avg_days') else ''
+            delay_min = r.get('stress_delay_min_vnd', r.get('stress_delay14_min_vnd'))
+            delay_txt = f"khi khoản thu trễ theo lịch sử trả chậm trung bình{avg_txt}: {vnd(delay_min)}."
         lines.append(
             f"- {r['ma_san_pham']}: {flag}. Số dư thấp nhất khi thu giảm 5% và chi tăng 5%: {vnd(r.get('stress_5pct_min_vnd'))}; "
-            f"khi khoản thu trễ 14 ngày: {vnd(r.get('stress_delay14_min_vnd'))}."
+            f"{delay_txt}"
         )
     return _res('\n'.join(lines), ['Nếu có rủi ro, cân nhắc yêu cầu doanh nghiệp bổ sung nguồn thu hoặc giảm số tiền vay.'])
 

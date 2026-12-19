@@ -513,7 +513,7 @@ def evaluate_bundle(
             for scenario, series in (
                 ('base', base),
                 ('inflow_minus5_outflow_plus5', stress),
-                ('named_receipts_delay14', delay),
+                ('named_receipts_customer_delay', delay),
             ):
                 simulations.extend(
                     dict(case_id=sid, ma_san_pham=row['ma_san_pham'], scenario=scenario, **x)

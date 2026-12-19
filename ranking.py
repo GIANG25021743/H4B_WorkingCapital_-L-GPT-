@@ -25,6 +25,7 @@ ROW_KEYS = [
     'kip_tien_do', 'ngay_giai_ngan_gia_dinh', 'ngay_tra_no_tham_chieu',
     'safety_status', 'safety_blockers', 'stress_risk', 'product_docs_to_verify',
     'post_min_balance_vnd', 'stress_5pct_min_vnd', 'stress_delay14_min_vnd',
+    'stress_delay_min_vnd', 'delay_avg_days', 'delay_simulation_status', 'delay_simulation_note',
 ]
 
 
@@ -57,7 +58,14 @@ def system_warnings(ranking: list[dict[str, Any]], structural_deficit: bool) -> 
     if risky:
         out.append(
             'Cảnh báo rủi ro: dòng tiền có thể bị thiếu hụt nếu doanh thu giảm 5% và chi phí tăng 5%, '
-            'hoặc nếu khoản thu dùng để trả nợ về chậm 14 ngày. Gói bị ảnh hưởng: ' + ', '.join(risky) + '.'
+            'hoặc nếu khoản thu dùng để trả nợ về chậm theo lịch sử trả chậm trung bình của khách hàng. '
+            'Gói bị ảnh hưởng: ' + ', '.join(risky) + '.'
+        )
+    insufficient_delay = [x['ma_san_pham'] for x in ranking if x.get('delay_simulation_status') == 'INSUFFICIENT_DATA']
+    if insufficient_delay:
+        out.append(
+            'Không đủ dữ liệu lịch sử trả chậm thực tế của khách hàng để mô phỏng thu chậm cho gói: '
+            + ', '.join(insufficient_delay) + '.'
         )
     if structural_deficit:
         out.append(

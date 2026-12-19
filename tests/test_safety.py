@@ -20,7 +20,9 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(e['loan_approved'],0)
         self.assertTrue(eligibility(c,self.products['P-VPB-AGR']))
         self.assertEqual(sum(x['inflow_vnd'] for x in base),sum(n(x,'thu_ky_vong_vnd') for x in self.weekly['SME0010']))
-        self.assertEqual(sum(x['inflow_vnd'] for x in base),sum(x['inflow_vnd'] for x in delay))
+        self.assertEqual(delay,[])
+        self.assertEqual(e['delay_simulation_status'],'INSUFFICIENT_DATA')
+        self.assertIn('Không đủ dữ liệu',e['delay_simulation_note'])
     def test_harvest_without_increment(self):
         from safety import source_pool
         c=self.cases['SME0010']; p=self.products['P-AGR-SEA']; _,w=forecast(c,self.weekly['SME0010'])
@@ -69,7 +71,21 @@ class SafetyTests(unittest.TestCase):
     def test_no_double_count(self):
         c=self.cases['SME1091']; e,base,*_=self.evaluate(c,self.products['P-VPB-FACT']); s,w=forecast(c,self.weekly[c['sme_id']]); self.assertEqual(base[-1]['balance_vnd'],s['so_du_cuoi_tuan_26_vnd']-e['chi_phi_uoc_tinh_vnd']); self.assertEqual(sum(x['inflow_vnd'] for x in base),sum(x['thu_ky_vong_vnd'] for x in w))
     def test_stress_receipt_delay(self):
-        e,base,stress,delay=self.evaluate(self.cases['SME1091'],self.products['P-VPB-FACT']); self.assertEqual(sum(x['inflow_vnd'] for x in base),sum(x['inflow_vnd'] for x in delay)); self.assertLess(min(x['balance_vnd'] for x in delay),min(x['balance_vnd'] for x in base))
+        e,base,stress,delay=self.evaluate(self.cases['SME1091'],self.products['P-VPB-FACT'])
+        self.assertEqual(e['delay_simulation_status'],'SIMULATED')
+        self.assertEqual(e['delay_avg_days'],'AR-SME1091-0061:4d')
+        self.assertEqual(sum(x['inflow_vnd'] for x in base),sum(x['inflow_vnd'] for x in delay))
+        c=self.cases['SME1091']; p=self.products['P-VPB-FACT']; _,w=forecast(c,self.weekly['SME1091'])
+        d_delay=simulate(w,day(e['ngay_giai_ngan_gia_dinh']),day(e['ngay_tra_no_tham_chieu']),e['so_tien_tai_tro_vnd'],e['chi_phi_uoc_tinh_vnd'],receipts=[('AR-SME1091-0061',day('2027-01-12'),851412000)],delay_days={'AR-SME1091-0061':14})
+        self.assertLess(min(x['balance_vnd'] for x in d_delay),min(x['balance_vnd'] for x in base))
+    def test_delay_insufficient_history_no_default_14(self):
+        c=self.cases['SME1091']; p=self.products['P-VPB-FACT']; s,w=forecast(c,self.weekly['SME1091'])
+        ar_no_hist=[r for r in self.ar['SME1091'] if not (r['customer_id']=='KH-SME1091-01' and r['trang_thai']=='da_thu')]
+        e,base,stress,delay=evaluate_safe(c,p,s,w,ar_no_hist,self.orders['SME1091'],self.docs['SME1091'])
+        self.assertEqual(delay,[])
+        self.assertEqual(e['delay_simulation_status'],'INSUFFICIENT_DATA')
+        self.assertEqual(e['stress_delay_min_vnd'],'')
+        self.assertIn('Không đủ dữ liệu',e['delay_simulation_note'])
     def test_cross_customer_ar(self):
         s,w=forecast(self.c,self.weekly['SME0009'])
         with self.assertRaises(ValueError): evaluate_safe(self.c,self.p,s,w,self.ar['SME0008'],[],[])

@@ -19,9 +19,20 @@ DOCS={
 }
 def money(x): return int(Decimal(x).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 
+def customer_avg_delays(ar):
+    """Average historical payment delay (days) per customer_id from paid ('da_thu') invoices."""
+    by_cust=defaultdict(list)
+    for r in ar:
+        if r.get('trang_thai')!='da_thu': continue
+        cid=r.get('customer_id'); due=r.get('han_thanh_toan'); paid=r.get('ngay_thu_du_kien')
+        if not cid or not due or not paid: continue
+        by_cust[cid].append(max(0,(day(paid)-day(due)).days))
+    return {cid:money(Decimal(sum(vals))/Decimal(len(vals))) for cid,vals in by_cust.items() if vals}
+
 def simulate(w,disb,repay,amount,cost,shock=False,receipts=(),delay_days=0):
     """Week-end balances; fee+interest at maturity, bullet principal. No receipt added to baseline.
     Delay stress moves only receipts that can be mapped to available weekly inflow.
+    delay_days may be an int or a mapping {receipt_id: delay_days}.
     """
     if not w or len(w)!=26 or [n(x,'tuan') for x in w]!=list(range(1,27)): raise ValueError('Invalid simulation weeks')
     if amount<0 or cost<0 or repay<disb: raise ValueError('Invalid financing schedule')
@@ -29,8 +40,10 @@ def simulate(w,disb,repay,amount,cost,shock=False,receipts=(),delay_days=0):
     if not start<=disb<=repay<=end: raise ValueError('Schedule outside forecast horizon')
     b=n(w[0],'so_du_dau_vnd'); out=[]; shifts=Counter()
     if delay_days:
-        for _,d,v in receipts:
-            k=(d-start).days//7; j=(d+timedelta(days=delay_days)-start).days//7
+        for rid,d,v in receipts:
+            dd=delay_days.get(rid,0) if isinstance(delay_days,dict) else delay_days
+            if not dd: continue
+            k=(d-start).days//7; j=(d+timedelta(days=dd)-start).days//7
             if not 0<=k<26: raise ValueError('Receipt outside horizon')
             shifts[k]-=v; shifts[j]+=v
         if any(n(r,'thu_ky_vong_vnd')+shifts[i]<0 for i,r in enumerate(w)): raise ValueError('Receipt cannot be mapped to forecast')
@@ -102,6 +115,9 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
     if e['so_ngay_su_dung_von']>e['ky_han_toi_da_ngay']: flags.append('TENOR_EXCEEDED')
     if amount<s['nhu_cau_von_btc_vnd']: flags.append('FUNDING_GAP_UNVERIFIED')
     if s['thieu_hut_co_cau']: flags.append('STRUCTURAL_DEFICIT')
+    receipt_delays={}
+    delay_status='INSUFFICIENT_DATA'
+    delay_note='Không đủ dữ liệu nguồn thu hoặc lịch sử trả chậm của khách hàng để mô phỏng thu chậm.'
     if rep:
         repay=day(rep)
         # Align actual repayment date to minimum 7-day use; never simulate beyond horizon.
@@ -111,7 +127,22 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
             if sum(v for _,_,v in receipts)<total: flags.append('NAMED_SOURCE_INSUFFICIENT')
             sim=simulate(w,disb,repay,amount,cost)
             stress=simulate(w,disb,repay,amount,cost,shock=True)
-            if receipts: delay=simulate(w,disb,repay,amount,cost,receipts=receipts,delay_days=14)
+            if receipts:
+                inv_cust={r['invoice_id']:r.get('customer_id','') for r in ar}
+                avg_delays=customer_avg_delays(ar)
+                missing_hist=[]
+                for rid,_,_ in receipts:
+                    cid=inv_cust.get(rid,'')
+                    if cid and cid in avg_delays: receipt_delays[rid]=avg_delays[cid]
+                    else: missing_hist.append(rid)
+                if not missing_hist:
+                    delay=simulate(w,disb,repay,amount,cost,receipts=receipts,delay_days=receipt_delays)
+                    delay_status='SIMULATED'
+                    delay_note=''
+                else:
+                    delay=[]
+                    delay_status='INSUFFICIENT_DATA'
+                    delay_note='Không đủ dữ liệu lịch sử trả chậm thực tế của khách hàng để mô phỏng thu chậm.'
             if min(x['balance_vnd'] for x in sim)<0: flags.append('POST_FINANCING_NEGATIVE')
             if min(x['balance_vnd'] for x in sim)<buf: flags.append('POST_FINANCING_BELOW_BUFFER')
         else: flags.append('SCHEDULE_OUTSIDE_HORIZON')
@@ -120,7 +151,9 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
     missing='|'.join(x['ten_ho_so'] for x in docs if x['trang_thai']=='thieu')
     status='BLOCKED_OR_UNVERIFIED' if flags else 'CONDITIONAL_RM_REVIEW'
     repayment_balance=next((x['balance_vnd'] for x in sim if x['principal_vnd']), '')
-    e.update(baseline_pass=e['dat_danh_gia_so_bo'],dat_danh_gia_so_bo=int(not flags),safety_status=status,safety_blockers='|'.join(flags),repayment_sources='|'.join(f'{id}@{d}:{v}' for id,d,v in receipts),repayment_source_total_vnd=sum(v for _,_,v in receipts),repayment_total_vnd=total,post_min_balance_vnd=min((x['balance_vnd'] for x in sim),default=''),post_negative_weeks=sum(x['balance_vnd']<0 for x in sim) if sim else '',post_below_buffer_weeks=sum(x['balance_vnd']<buf for x in sim) if sim else '',repayment_week_balance_vnd=repayment_balance,stress_5pct_min_vnd=min((x['balance_vnd'] for x in stress),default=''),stress_delay14_min_vnd=min((x['balance_vnd'] for x in delay),default=''),stress_risk=int(any(x['balance_vnd']<0 for x in stress+delay)),common_docs_missing=missing,product_docs_to_verify=DOCS[p['nguon_tai_san']],document_status='CONDITIONAL_DOCUMENTS_REQUIRED',loan_approved=0)
+    delay_min=min((x['balance_vnd'] for x in delay),default='')
+    delay_avg_str='|'.join(f'{rid}:{receipt_delays[rid]}d' for rid,_,_ in receipts if rid in receipt_delays) if delay_status=='SIMULATED' else ''
+    e.update(baseline_pass=e['dat_danh_gia_so_bo'],dat_danh_gia_so_bo=int(not flags),safety_status=status,safety_blockers='|'.join(flags),repayment_sources='|'.join(f'{id}@{d}:{v}' for id,d,v in receipts),repayment_source_total_vnd=sum(v for _,_,v in receipts),repayment_total_vnd=total,post_min_balance_vnd=min((x['balance_vnd'] for x in sim),default=''),post_negative_weeks=sum(x['balance_vnd']<0 for x in sim) if sim else '',post_below_buffer_weeks=sum(x['balance_vnd']<buf for x in sim) if sim else '',repayment_week_balance_vnd=repayment_balance,stress_5pct_min_vnd=min((x['balance_vnd'] for x in stress),default=''),stress_delay14_min_vnd=delay_min,stress_delay_min_vnd=delay_min,delay_avg_days=delay_avg_str,delay_simulation_status=delay_status,delay_simulation_note=delay_note,stress_risk=int(any(x['balance_vnd']<0 for x in stress+delay)),common_docs_missing=missing,product_docs_to_verify=DOCS[p['nguon_tai_san']],document_status='CONDITIONAL_DOCUMENTS_REQUIRED',loan_approved=0)
     if e['stress_risk'] and not flags: e['safety_status']='CONDITIONAL_STRESS_MITIGATION_AND_RM_REVIEW'
     if p['nguon_tai_san']=='nong_san' and receipts:
         e['loai_nguon_tra_no']='vu_mua_uoc_tinh_tu_dong_tien'
@@ -138,5 +171,5 @@ if __name__=='__main__':
     parser.add_argument('--include-simulations',action='store_true',help='Hiển thị chi tiết 26 tuần mô phỏng.')
     args=parser.parse_args()
     row,base,stress,delay=evaluate_safe(args.sme_id,args.ma_san_pham,db_path=args.db)
-    payload={'evaluation':row,**({'simulations':{'base':base,'inflow_minus5_outflow_plus5':stress,'named_receipts_delay14':delay}} if args.include_simulations else {})}
+    payload={'evaluation':row,**({'simulations':{'base':base,'inflow_minus5_outflow_plus5':stress,'named_receipts_customer_delay':delay}} if args.include_simulations else {})}
     print(json.dumps(payload,ensure_ascii=False,indent=2))
