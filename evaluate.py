@@ -116,8 +116,7 @@ def audit_profile_completeness(bundle: dict[str, Any]) -> dict[str, Any]:
 
     # 3. Credit & Collateral (sme_credit_collateral)
     cred_req = {
-        'nhom_no_cic': 'Nhóm nợ CIC hiện tại (1-5)',
-        'no_qua_han': 'Tình trạng nợ quá hạn (0/1)',
+        # nhom_no_cic, no_qua_han: ngân hàng tra cứu CIC sau khi doanh nghiệp đồng ý (không nhập tay)
         'ngan_hang_chinh': 'Ngân hàng giao dịch chính',
         'han_muc_chua_dung_vnd': 'Hạn mức tín dụng hiện hữu chưa dùng (VND)',
         'lai_suat_han_muc_hien_huu': 'Lãi suất hạn mức hiện hữu (0 nếu không có)',
@@ -166,7 +165,13 @@ def audit_profile_completeness(bundle: dict[str, Any]) -> dict[str, Any]:
     case_validation_error = ''
     if not (prof_missing or fin_missing or cred_missing):
         try:
-            validate_case(bundle['engine_inputs']['case'])
+            case_for_check = dict(bundle['engine_inputs']['case'])
+            # CIC do ngân hàng tra cứu sau khi doanh nghiệp đồng ý; chưa có thì dùng giá trị tạm để kiểm tra các trường còn lại.
+            if _is_missing(case_for_check.get('nhom_no_cic')):
+                case_for_check['nhom_no_cic'] = '1'
+            if _is_missing(case_for_check.get('no_qua_han')):
+                case_for_check['no_qua_han'] = '0'
+            validate_case(case_for_check)
             can_run_eligibility = True
         except Exception as exc:
             case_validation_error = str(exc)

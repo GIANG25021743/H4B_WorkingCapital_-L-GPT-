@@ -283,23 +283,8 @@
           <form id="form-credit" class="card-form">
             <div class="grid-3">
               <div class="field">
-                <label>Nhóm nợ CIC hiện tại (1 đến 5) *</label>
-                <select name="nhom_no_cic">
-                  <option value="">-- Chọn nhóm CIC --</option>
-                  <option value="1">Nhóm 1 - Đủ tiêu chuẩn</option>
-                  <option value="2">Nhóm 2 - Cần chú ý</option>
-                  <option value="3">Nhóm 3 - Dưới tiêu chuẩn</option>
-                  <option value="4">Nhóm 4 - Nghi ngờ</option>
-                  <option value="5">Nhóm 5 - Có khả năng mất vốn</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Đang có nợ quá hạn? *</label>
-                <select name="no_qua_han">
-                  <option value="">-- Chọn --</option>
-                  <option value="0">Không có nợ quá hạn (0)</option>
-                  <option value="1">Đang có nợ quá hạn (1)</option>
-                </select>
+                <label>Thông tin CIC</label>
+                <div class="notice-info" style="margin:0;">Nhóm nợ CIC và tình trạng nợ quá hạn do ngân hàng tra cứu sau khi bạn đồng ý ủy quyền khi bấm <strong>Phân tích</strong>. Không cần nhập tay.</div>
               </div>
               <div class="field">
                 <label>Ngân hàng giao dịch chính *</label>
@@ -524,6 +509,26 @@
           </div>
         </div>
       </section>
+    </div>
+  </div>
+
+  <!-- MODAL ĐỒNG Ý CHIA SẺ DỮ LIỆU & ỦY QUYỀN TRA CỨU CIC -->
+  <div id="consent-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="consent-title">
+    <div class="modal-box">
+      <h3 id="consent-title">Xác nhận trước khi phân tích hồ sơ</h3>
+      <p>Để ngân hàng đánh giá và tư vấn phương án vốn lưu động, doanh nghiệp cần đồng ý các nội dung sau:</p>
+      <label class="consent-item">
+        <input type="checkbox" id="consent-data" />
+        <span>Tôi đồng ý chia sẻ dữ liệu hồ sơ doanh nghiệp đã cung cấp cho ngân hàng để phục vụ thẩm định và tư vấn.</span>
+      </label>
+      <label class="consent-item">
+        <input type="checkbox" id="consent-cic" />
+        <span>Tôi đồng ý ủy quyền cho ngân hàng tra cứu thông tin tín dụng của doanh nghiệp tại Trung tâm Thông tin Tín dụng Quốc gia (CIC).</span>
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="consent-cancel" class="btn btn-outline">Hủy</button>
+        <button type="button" id="consent-confirm" class="btn btn-accent" disabled>Đồng ý &amp; Phân tích</button>
+      </div>
     </div>
   </div>
 

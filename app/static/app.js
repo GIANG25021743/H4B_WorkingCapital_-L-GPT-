@@ -640,15 +640,35 @@ async function askAdvisor() {
   }
 }
 
-async function triggerAnalysis() {
+function triggerAnalysis() {
+  // Hiện popup đồng ý trước khi chạy phân tích
+  document.getElementById('consent-data').checked = false;
+  document.getElementById('consent-cic').checked = false;
+  document.getElementById('consent-confirm').disabled = true;
+  document.getElementById('consent-modal').classList.remove('hidden');
+}
+
+function closeConsentModal() {
+  document.getElementById('consent-modal').classList.add('hidden');
+}
+
+async function runAnalysisWithConsent() {
   switchTab('tab-analysis');
   const out = document.getElementById('analysis-output');
   out.innerHTML = `<div class="empty-state">Đang truy vấn hồ sơ <strong>${state.bundle.sme_id}</strong> từ Database và chạy mô hình phân tích...</div>`;
   try {
     const res = await apiFetch('/api/me/analyze', {
       method: 'POST',
-      body: JSON.stringify({ include_simulations: false, include_weekly_detail: false, save_run: true }),
+      body: JSON.stringify({
+        include_simulations: false,
+        include_weekly_detail: false,
+        save_run: true,
+        consent_data_sharing: true,
+        consent_cic: true,
+      }),
     });
+    await loadBundle();
+    switchTab('tab-analysis');
     renderAnalysisResult(res);
     loadRanking();
     updateHeaderAndDots(state.bundle, res.profile_audit);
@@ -742,7 +762,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const res = await apiFetch('/api/me/credit', { method: 'PUT', body: JSON.stringify(readForm('form-credit')) });
       state.bundle.tables.credit_collateral = res.credit_collateral;
       updateHeaderAndDots(state.bundle, res.profile_audit);
-      showToast('Đã lưu Thông tin Tín dụng, CIC & TSBĐ!');
+      showToast('Đã lưu Thông tin Tín dụng & TSBĐ!');
     } catch (err) { showToast(err.message, true); }
   });
 
@@ -856,6 +876,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('btn-run-analyze').addEventListener('click', triggerAnalysis);
   document.getElementById('btn-run-analyze-top').addEventListener('click', triggerAnalysis);
+
+  const consentData = document.getElementById('consent-data');
+  const consentCic = document.getElementById('consent-cic');
+  const consentConfirm = document.getElementById('consent-confirm');
+  const syncConsent = () => { consentConfirm.disabled = !(consentData.checked && consentCic.checked); };
+  consentData.addEventListener('change', syncConsent);
+  consentCic.addEventListener('change', syncConsent);
+  document.getElementById('consent-cancel').addEventListener('click', closeConsentModal);
+  consentConfirm.addEventListener('click', () => {
+    if (consentConfirm.disabled) return;
+    closeConsentModal();
+    runAnalysisWithConsent();
+  });
 
   // Restore session if token exists
   if (state.token) {

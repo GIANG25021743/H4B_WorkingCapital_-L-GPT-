@@ -31,8 +31,7 @@ JSON object:
 
 ## 3. `--section credit` (Bảng `sme_credit_collateral`)
 JSON object:
-- `nhom_no_cic` (số nguyên từ `1` đến `5`, bắt buộc)
-- `no_qua_han` (`0` hoặc `1`, bắt buộc)
+- **Không nhập** `nhom_no_cic` và `no_qua_han`. Hai trường này do ngân hàng tra cứu CIC sau khi doanh nghiệp đồng ý chia sẻ dữ liệu và ủy quyền tra cứu CIC (popup xác nhận khi bấm Phân tích trên Web App). Không hỏi doanh nghiệp và không tự điền hai giá trị này.
 - `ngan_hang_chinh` (chuỗi, ví dụ `"VPBank"`, `"Vietcombank"`, bắt buộc)
 - `du_no_hien_huu_vnd`, `han_muc_tong_vnd` (số nguyên VND `>= 0`)
 - `han_muc_chua_dung_vnd` (số nguyên VND `>= 0`, bắt buộc)

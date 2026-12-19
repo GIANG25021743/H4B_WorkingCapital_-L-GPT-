@@ -225,6 +225,7 @@ def seed_from_csv(
             with conn:
                 conn.execute('PRAGMA foreign_keys = OFF;')
                 for tbl in (
+                    'sme_consents',
                     'sme_sessions',
                     'sme_accounts',
                     'case_analysis_runs',
@@ -352,6 +353,32 @@ def ensure_ready_db(
         else:
             seed_products_only(path, data_dir=data_dir)
     return path
+
+
+def save_consent(
+    sme_id: str,
+    consent_data_sharing: bool,
+    consent_cic: bool,
+    text_version: str = 'v1',
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Lưu bằng chứng đồng ý của doanh nghiệp (ghi đè bản cũ)."""
+    sid = str(sme_id).strip()
+    now = _now_iso()
+    with connect(db_path) as conn:
+        with conn:
+            conn.execute(
+                'INSERT OR REPLACE INTO sme_consents '
+                '(sme_id, consent_data_sharing, consent_cic, text_version, consented_at) VALUES (?, ?, ?, ?, ?)',
+                (sid, int(bool(consent_data_sharing)), int(bool(consent_cic)), text_version, now),
+            )
+        return dict(conn.execute('SELECT * FROM sme_consents WHERE sme_id = ?', (sid,)).fetchone())
+
+
+def get_consent(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any] | None:
+    with connect(db_path) as conn:
+        row = conn.execute('SELECT * FROM sme_consents WHERE sme_id = ?', (str(sme_id).strip(),)).fetchone()
+        return dict(row) if row else None
 
 
 def _next_sme_id(conn: sqlite3.Connection) -> str:

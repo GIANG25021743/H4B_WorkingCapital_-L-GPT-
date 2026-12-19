@@ -200,6 +200,15 @@ CREATE INDEX IF NOT EXISTS idx_accounts_sme ON sme_accounts(sme_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_sme ON sme_sessions(sme_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_fin_assess_sme ON sme_financial_assessments(sme_id);
 CREATE INDEX IF NOT EXISTS idx_credit_coll_sme ON sme_credit_collateral(sme_id);
+
+-- Bằng chứng đồng ý chia sẻ dữ liệu & ủy quyền tra cứu CIC
+CREATE TABLE IF NOT EXISTS sme_consents (
+    sme_id TEXT PRIMARY KEY REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    consent_data_sharing INTEGER NOT NULL CHECK (consent_data_sharing IN (0, 1)),
+    consent_cic INTEGER NOT NULL CHECK (consent_cic IN (0, 1)),
+    text_version TEXT NOT NULL DEFAULT 'v1',
+    consented_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_weekly_cf_sme ON weekly_cashflow_forecasts(sme_id);
 CREATE INDEX IF NOT EXISTS idx_ar_sme ON accounts_receivable(sme_id);
 CREATE INDEX IF NOT EXISTS idx_orders_sme ON sales_orders(sme_id);

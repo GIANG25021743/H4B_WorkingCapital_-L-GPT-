@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from analyze_case import analyze_sme
+from cic_lookup import lookup_cic
 from evaluate import audit_profile_completeness
 from ranking import build_ranking, check_ranking
 from storage.db import (
@@ -25,10 +26,12 @@ from storage.db import (
     build_weekly_cashflow_rows,
     ensure_ready_db,
     get_analysis_runs,
+    get_consent,
     load_sme_bundle,
     login_sme_account,
     logout_session,
     register_sme_account,
+    save_consent,
     update_accounts_receivable_section,
     update_credit_collateral_section,
     update_credit_files_section,
@@ -94,6 +97,8 @@ class AnalyzeOptions(BaseModel):
     include_simulations: bool = False
     include_weekly_detail: bool = True
     save_run: bool = True
+    consent_data_sharing: bool = False
+    consent_cic: bool = False
 
 
 def _extract_token(authorization: str | None) -> str:
@@ -190,9 +195,16 @@ def api_get_bundle(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, An
     bundle = load_sme_bundle(sess['sme_id'], db_path=db_p)
     audit = audit_profile_completeness(bundle)
     runs = get_analysis_runs(sess['sme_id'], db_path=db_p)
+    tables = bundle['tables']
+    consent = get_consent(sess['sme_id'], db_path=db_p)
+    if not (consent and consent['consent_cic']) and tables.get('credit_collateral'):
+        # Chưa ủy quyền tra cứu CIC: không hiển thị CIC nhập tay/cũ trên UI
+        tables['credit_collateral'] = {
+            **tables['credit_collateral'], 'nhom_no_cic': None, 'no_qua_han': None,
+        }
     return {
         'sme_id': sess['sme_id'],
-        'tables': bundle['tables'],
+        'tables': tables,
         'profile_audit': audit,
         'analysis_history': runs,
     }
@@ -341,6 +353,18 @@ def api_analyze_me(
     """Call analyze_sme(sme_id) strictly using the logged-in SME's sme_id stored in SQLite."""
     options = opts or AnalyzeOptions()
     db_p = get_db_path()
+    if not (options.consent_data_sharing and options.consent_cic):
+        raise HTTPException(
+            status_code=400,
+            detail='Cần đồng ý chia sẻ dữ liệu cho ngân hàng và ủy quyền tra cứu CIC trước khi phân tích.',
+        )
+    save_consent(sess['sme_id'], True, True, db_path=db_p)
+    cic = lookup_cic(sess['sme_id'])  # mock: lấy từ dữ liệu mẫu
+    update_credit_collateral_section(
+        sess['sme_id'],
+        {'nhom_no_cic': cic['nhom_no_cic'], 'no_qua_han': cic['no_qua_han']},
+        db_path=db_p,
+    )
     result = analyze_sme(
         sme_id=sess['sme_id'],
         db_path=db_p,
