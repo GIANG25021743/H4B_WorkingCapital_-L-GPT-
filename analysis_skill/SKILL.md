@@ -81,7 +81,7 @@ Khi doanh nghiệp muốn bổ sung hoặc chỉnh sửa thông tin hồ sơ nga
 - **Hai vai trò:**
   - **Doanh nghiệp (SME):** cập nhật hồ sơ, bấm Phân tích, xem kết quả chất lượng hồ sơ. Doanh nghiệp thấy ngay top 3 gói do hệ thống chọn dưới dạng **đề xuất tạm thời**. Trong lúc chờ, giao diện hiện trạng thái "chờ RM duyệt". Khi RM phản hồi, trạng thái (duyệt, yêu cầu bổ sung, từ chối) và ghi chú của RM hiện cùng các gói. Bản gửi RM gồm các gói vay và thông tin doanh nghiệp, không kèm lời AI giải thích dành cho doanh nghiệp.
   - **RM:** xem hàng chờ, xem top 3 phương án hệ thống chọn, quyết định Duyệt / Yêu cầu bổ sung / Từ chối kèm lý do hoặc ghi chú gửi doanh nghiệp, và dùng chatbot nghiệp vụ.
-- **Chatbot RM** (`rm_chatbot.py`): khớp câu hỏi thường gặp trước (đáp án soạn sẵn trong `rm_faq.py`), nếu không khớp thì chọn tối đa 2 mô-đun trong `rm/` (`rm-ranking`, `rm-eligibility`, `rm-cashflow`, `rm-profile`, `rm-decision`) và chỉ nạp dữ liệu của các mô-đun đó. Không nạp tất cả mô-đun cho mỗi câu hỏi.
+- **Chatbot RM** (`rm_chatbot.py`): khớp câu hỏi giả định (what-if) để gọi engine tính thử trên bản sao in-memory (`whatif.py`, không ghi đè DB) nếu RM muốn thử đổi số liệu; nếu không thì khớp câu hỏi thường gặp trước (đáp án soạn sẵn trong `rm_faq.py`), nếu chưa khớp thì chọn tối đa 2 mô-đun trong `rm/` (`rm-ranking`, `rm-eligibility`, `rm-cashflow`, `rm-profile`, `rm-decision`, `rm-whatif`) và chỉ nạp dữ liệu của các mô-đun đó. Không nạp tất cả mô-đun cho mỗi câu hỏi.
 - **Văn phong theo vai trò:** giải thích cho SME dùng ngôn ngữ đời thường và không chép mã kỹ thuật. Giải thích cho RM vẫn dễ hiểu nhưng giữ mã (ví dụ R05) kèm lời giải thích và số liệu đầy đủ.
 
 ---

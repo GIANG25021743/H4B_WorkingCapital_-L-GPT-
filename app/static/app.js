@@ -1079,7 +1079,7 @@ function renderRmDetail() {
       </div>
       <div class="chat-log" id="chat-log"></div>
       <div class="chat-input">
-        <textarea id="chat-text" rows="2" maxlength="1000" placeholder="Hỏi về xếp hạng, điều kiện bị loại, dòng tiền, hồ sơ..."></textarea>
+        <textarea id="chat-text" rows="2" maxlength="1000" placeholder="Hỏi về xếp hạng, điều kiện bị loại, dòng tiền, hồ sơ, hoặc giả sử thay đổi số liệu..."></textarea>
         <button type="button" class="btn btn-primary" id="chat-send">Gửi</button>
       </div>
     </div>`;
@@ -1170,7 +1170,13 @@ async function sendChat(preset) {
       body: JSON.stringify({ message, history }),
     });
     state.rm.chat.push({ role: 'assistant', text: res.tra_loi });
-    const src = { soan_san: 'Đáp án soạn sẵn', ai: 'AI diễn giải từ số liệu hệ thống', he_thong: 'Thông báo hệ thống' }[res.nguon] || '';
+    const src = {
+      soan_san: 'Đáp án soạn sẵn',
+      ai: 'AI diễn giải từ số liệu hệ thống',
+      whatif_ai: 'Tính thử giả định (Engine + AI)',
+      whatif_engine: 'Tính thử giả định (Engine tất định)',
+      he_thong: 'Thông báo hệ thống',
+    }[res.nguon] || '';
     const verify = (res.can_xac_minh || []).length
       ? `<div style="margin-top:6px;"><strong>RM cần kiểm tra:</strong><ul>${res.can_xac_minh.map((v) => `<li>${esc(v)}</li>`).join('')}</ul></div>` : '';
     pending.innerHTML = `${chatHtml(res.tra_loi)}${verify}<span class="src">${esc(src)}</span>`;

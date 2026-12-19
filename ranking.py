@@ -75,8 +75,9 @@ def system_warnings(ranking: list[dict[str, Any]], structural_deficit: bool) -> 
     return out
 
 
-def build_ranking(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH, auto_seed: bool = True) -> dict[str, Any]:
-    r = analyze_sme(sme_id, db_path=db_path, auto_seed=auto_seed, include_weekly_detail=False)
+def build_ranking_from_result(r: dict[str, Any]) -> dict[str, Any]:
+    """Xây dựng bảng xếp hạng từ kết quả evaluate_bundle / analyze_sme (thuần bộ nhớ, không ghi DB)."""
+    sme_id = r['sme_id']
     if r['analysis_mode'] != 'FULL_EVALUATION':
         return {
             'sme_id': sme_id,
@@ -167,6 +168,11 @@ def build_ranking(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH, auto_seed:
             for e in r['eligibility']['rejected_in_scope_products']
         ],
     }
+
+
+def build_ranking(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH, auto_seed: bool = True) -> dict[str, Any]:
+    r = analyze_sme(sme_id, db_path=db_path, auto_seed=auto_seed, include_weekly_detail=False)
+    return build_ranking_from_result(r)
 
 
 def check_ranking(data: dict[str, Any]) -> list[str]:

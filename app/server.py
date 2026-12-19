@@ -128,6 +128,10 @@ class ChatRequest(BaseModel):
     history: list[ChatMessage] = Field(default_factory=list)
 
 
+class WhatIfRequest(BaseModel):
+    overrides: dict[str, Any] = Field(default_factory=dict)
+
+
 def _extract_token(authorization: str | None) -> str:
     if not authorization:
         raise HTTPException(status_code=401, detail='Vui lòng đăng nhập để thực hiện thao tác này.')
@@ -565,13 +569,34 @@ def api_rm_chat_suggestions(rm: dict[str, Any] = Depends(require_rm)) -> dict[st
     return {'items': rm_faq.suggestions()}
 
 
+@app.post('/api/rm/cases/{sme_id}/whatif')
+def api_rm_whatif(
+    sme_id: str,
+    req: WhatIfRequest,
+    rm: dict[str, Any] = Depends(require_rm),
+) -> dict[str, Any]:
+    """Tính thử giả định (what-if) bằng engine tất định trên bản sao bộ nhớ, không ghi đè DB."""
+    review = _latest_review_or_404(sme_id)
+    try:
+        import whatif
+
+        return whatif.simulate_whatif(
+            sme_id,
+            req.overrides,
+            base_snapshot=review['snapshot'],
+            db_path=get_db_path(),
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post('/api/rm/cases/{sme_id}/chat')
 def api_rm_chat(
     sme_id: str,
     req: ChatRequest,
     rm: dict[str, Any] = Depends(require_rm),
 ) -> dict[str, Any]:
-    """Chatbot nghiệp vụ cho RM, chỉ trả lời dựa trên bản chụp phương án của hồ sơ đang mở."""
+    """Chatbot nghiệp vụ cho RM, hỗ trợ diễn giải bản chụp và tính thử giả định bằng engine tất định."""
     review = _latest_review_or_404(sme_id)
     try:
         import rm_chatbot  # nạp muộn để app vẫn chạy nếu chưa cài thư viện AI
@@ -580,6 +605,8 @@ def api_rm_chat(
             req.message,
             review['snapshot'],
             [m.model_dump() for m in req.history],
+            sme_id=sme_id,
+            db_path=get_db_path(),
         )
     except Exception:  # lỗi mạng/nhà cung cấp AI; không đưa chi tiết nội bộ ra ngoài
         logging.getLogger(__name__).exception('RM chatbot failed')
