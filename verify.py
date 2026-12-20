@@ -66,8 +66,8 @@ def verify_case(result: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
         if sel is not None:
             check('selected full funding coverage', n(sel, 'so_tien_tai_tro_vnd') >= n(sel, 'nhu_cau_vnd'))
             check(
-                'selected within strict tenor and deadline',
-                n(sel, 'so_ngay_su_dung_von') <= n(sel, 'ky_han_toi_da_ngay')
+                'selected within tenor limit and deadline',
+                n(sel, 'so_ngay_su_dung_von') <= 1.5 * n(sel, 'ky_han_toi_da_ngay')
                 and sel['ngay_giai_ngan_gia_dinh'] <= sel['ngay_chi_dung_de_tinh']
                 and n(sel, 'kip_tien_do') == 1,
             )

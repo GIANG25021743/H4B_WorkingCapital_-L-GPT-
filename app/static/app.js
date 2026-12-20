@@ -21,7 +21,7 @@ const fmtVnd = (n) => {
 const BLOCKER_TEXT = {
   BASELINE_REJECTED: 'Chưa đạt ngưỡng đánh giá cơ bản (số tiền quá nhỏ, thời gian dùng vốn quá dài hoặc chưa xác định ngày trả nợ)',
   LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED: 'Tiền giải ngân về chậm hơn ngày cần chi và chưa có cách bù đắp khoảng chậm đó',
-  TENOR_EXCEEDED: 'Thời gian dùng vốn dài hơn kỳ hạn tối đa của gói vay',
+  TENOR_EXCEEDED: 'Thời gian dùng vốn vượt 1,5 lần kỳ hạn tối đa của gói vay',
   FUNDING_GAP_UNVERIFIED: 'Gói vay không đủ bù toàn bộ nhu cầu vốn, phần còn thiếu chưa có nguồn',
   STRUCTURAL_DEFICIT: 'Doanh nghiệp đang thiếu hụt cơ cấu (lợi nhuận gộp không đủ bù chi phí vận hành)',
   NAMED_SOURCE_MISSING: 'Chưa có khoản thu cụ thể nào để dùng trả nợ',

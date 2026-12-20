@@ -25,7 +25,7 @@ Một sản phẩm dù đạt `R01–R10` vẫn sẽ bị chặn (`dat_danh_gia_
 
 - `BASELINE_REJECTED`: Không đạt ngưỡng cơ sở (nhu cầu vốn = 0, số tiền tài trợ `< 50 triệu VND`, thời gian dùng vốn `> 1.5 × kỳ hạn tối đa`, hoặc không xác định được ngày trả nợ).
 - `LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED`: Ngày giải ngân dự kiến trễ hơn ngày khoản chi trọng yếu và vượt quá số ngày doanh nghiệp tự xoay được.
-- `TENOR_EXCEEDED`: Số ngày sử dụng vốn thực tế vượt quá kỳ hạn tối đa (`ky_han_toi_da_ngay`) của sản phẩm.
+- `TENOR_EXCEEDED`: Số ngày sử dụng vốn thực tế vượt quá `1.5 × kỳ hạn tối đa` (`ky_han_toi_da_ngay`) của sản phẩm. *(Nếu nằm trong khoảng `1.0×` đến `1.5×`, hệ thống không chặn cứng nhưng ghi chú RM cần xác minh khả năng gia hạn/quay vòng và trừ `25` điểm khi vượt `1.25×`.)*
 - `FUNDING_GAP_UNVERIFIED`: Số tiền sản phẩm tài trợ được nhỏ hơn tổng nhu cầu vốn BTC (`so_tien_tai_tro_vnd < nhu_cau_von_btc_vnd`), chưa có nguồn bù đắp phần thiếu hụt.
 - `STRUCTURAL_DEFICIT`: Doanh nghiệp bị thiếu hụt cơ cấu (`thieu_hut_co_cau = 1` — lỗ vận hành kéo dài), không dùng vay ngắn hạn để bù lỗ.
 - `NAMED_SOURCE_MISSING` / `NAMED_SOURCE_INSUFFICIENT`: Không có hoặc tổng giá trị các khoản thu định danh hợp lệ (hóa đơn phải thu, đơn hàng chưa giao, hoặc dòng tiền thu hoạch vụ mùa `NV62`) trong kỳ vay không đủ trả gốc + lãi + phí (`repayment_source_total_vnd < repayment_total_vnd`).

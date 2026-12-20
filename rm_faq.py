@@ -25,7 +25,7 @@ VERDICT_TEXT = {
 BLOCKER_TEXT = {
     'BASELINE_REJECTED': 'chưa đạt ngưỡng cơ bản (số tiền dưới 50 triệu, dùng vốn quá lâu hoặc chưa rõ ngày trả nợ)',
     'LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED': 'giải ngân trễ hơn ngày cần chi và chưa có cách bù khoảng chậm',
-    'TENOR_EXCEEDED': 'thời gian dùng vốn vượt kỳ hạn tối đa của sản phẩm',
+    'TENOR_EXCEEDED': 'thời gian dùng vốn vượt 1,5 lần kỳ hạn tối đa của sản phẩm',
     'FUNDING_GAP_UNVERIFIED': 'số tiền tài trợ nhỏ hơn nhu cầu vốn, chưa có nguồn bù phần thiếu',
     'STRUCTURAL_DEFICIT': 'doanh nghiệp lỗ vận hành, không dùng vay ngắn hạn để bù lỗ',
     'NAMED_SOURCE_MISSING': 'chưa có khoản thu cụ thể nào để trả nợ',

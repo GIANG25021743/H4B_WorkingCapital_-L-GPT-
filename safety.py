@@ -112,7 +112,7 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
     e=baseline(c,p,s,w,ar,orders); amount=e['so_tien_tai_tro_vnd']; cost=e['chi_phi_uoc_tinh_vnd']; buf=s['muc_an_toan_btc_vnd']; disb=day(e['ngay_giai_ngan_gia_dinh']); rep=e['ngay_tra_no_tham_chieu']; flags=[]; sim=[]; stress=[]; delay=[]; receipts=[]; total=amount+cost
     if not e['dat_danh_gia_so_bo']: flags.append('BASELINE_REJECTED')
     if not e['kip_tien_do'] or disb>day(e['ngay_chi_dung_de_tinh']): flags.append('LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED')
-    if e['so_ngay_su_dung_von']>e['ky_han_toi_da_ngay']: flags.append('TENOR_EXCEEDED')
+    if e['so_ngay_su_dung_von']>1.5*e['ky_han_toi_da_ngay']: flags.append('TENOR_EXCEEDED')
     if amount<s['nhu_cau_von_btc_vnd']: flags.append('FUNDING_GAP_UNVERIFIED')
     if s['thieu_hut_co_cau']: flags.append('STRUCTURAL_DEFICIT')
     receipt_delays={}
@@ -153,11 +153,14 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
     repayment_balance=next((x['balance_vnd'] for x in sim if x['principal_vnd']), '')
     delay_min=min((x['balance_vnd'] for x in delay),default='')
     delay_avg_str='|'.join(f'{rid}:{receipt_delays[rid]}d' for rid,_,_ in receipts if rid in receipt_delays) if delay_status=='SIMULATED' else ''
-    e.update(baseline_pass=e['dat_danh_gia_so_bo'],dat_danh_gia_so_bo=int(not flags),safety_status=status,safety_blockers='|'.join(flags),repayment_sources='|'.join(f'{id}@{d}:{v}' for id,d,v in receipts),repayment_source_total_vnd=sum(v for _,_,v in receipts),repayment_total_vnd=total,post_min_balance_vnd=min((x['balance_vnd'] for x in sim),default=''),post_negative_weeks=sum(x['balance_vnd']<0 for x in sim) if sim else '',post_below_buffer_weeks=sum(x['balance_vnd']<buf for x in sim) if sim else '',repayment_week_balance_vnd=repayment_balance,stress_5pct_min_vnd=min((x['balance_vnd'] for x in stress),default=''),stress_delay14_min_vnd=delay_min,stress_delay_min_vnd=delay_min,delay_avg_days=delay_avg_str,delay_simulation_status=delay_status,delay_simulation_note=delay_note,stress_risk=int(any(x['balance_vnd']<0 for x in stress+delay)),common_docs_missing=missing,product_docs_to_verify=DOCS[p['nguon_tai_san']],document_status='CONDITIONAL_DOCUMENTS_REQUIRED',loan_approved=0)
+    tenor_note='Thời gian sử dụng vốn vượt kỳ hạn tối đa theo catalog (trong ngưỡng ≤ 1,5 lần); RM cần xác minh khả năng gia hạn hoặc quay vòng khoản vay.' if e['ky_han_toi_da_ngay']<e['so_ngay_su_dung_von']<=1.5*e['ky_han_toi_da_ngay'] else ''
+    e.update(baseline_pass=e['dat_danh_gia_so_bo'],dat_danh_gia_so_bo=int(not flags),safety_status=status,safety_blockers='|'.join(flags),repayment_sources='|'.join(f'{id}@{d}:{v}' for id,d,v in receipts),repayment_source_total_vnd=sum(v for _,_,v in receipts),repayment_total_vnd=total,post_min_balance_vnd=min((x['balance_vnd'] for x in sim),default=''),post_negative_weeks=sum(x['balance_vnd']<0 for x in sim) if sim else '',post_below_buffer_weeks=sum(x['balance_vnd']<buf for x in sim) if sim else '',repayment_week_balance_vnd=repayment_balance,stress_5pct_min_vnd=min((x['balance_vnd'] for x in stress),default=''),stress_delay14_min_vnd=delay_min,stress_delay_min_vnd=delay_min,delay_avg_days=delay_avg_str,delay_simulation_status=delay_status,delay_simulation_note=delay_note,stress_risk=int(any(x['balance_vnd']<0 for x in stress+delay)),tenor_extension_note=tenor_note,common_docs_missing=missing,product_docs_to_verify=DOCS[p['nguon_tai_san']],document_status='CONDITIONAL_DOCUMENTS_REQUIRED',loan_approved=0)
     if e['stress_risk'] and not flags: e['safety_status']='CONDITIONAL_STRESS_MITIGATION_AND_RM_REVIEW'
     if p['nguon_tai_san']=='nong_san' and receipts:
         e['loai_nguon_tra_no']='vu_mua_uoc_tinh_tu_dong_tien'
         e['ghi_chu']='Nguồn vụ mùa là phần tăng dòng tiền tuần thu hoạch so với tuần liền kề, trừ khoản thu đã biết; chưa xác minh. RM phải xác nhận hợp đồng đầu ra, số tiền và ngày thu trước tư vấn.'
+    if tenor_note:
+        e['ghi_chu']=(e['ghi_chu']+' '+tenor_note).strip()
     if receipts: e['nguon_tra_no_tham_chieu']='|'.join(id for id,_,_ in receipts)
     else: e['nguon_tra_no_tham_chieu']=''
     return e,sim,stress,delay

@@ -26,6 +26,7 @@ ROW_KEYS = [
     'safety_status', 'safety_blockers', 'stress_risk', 'product_docs_to_verify',
     'post_min_balance_vnd', 'stress_5pct_min_vnd', 'stress_delay14_min_vnd',
     'stress_delay_min_vnd', 'delay_avg_days', 'delay_simulation_status', 'delay_simulation_note',
+    'tenor_extension_note', 'ghi_chu',
 ]
 
 
@@ -66,6 +67,13 @@ def system_warnings(ranking: list[dict[str, Any]], structural_deficit: bool) -> 
         out.append(
             'Không đủ dữ liệu lịch sử trả chậm thực tế của khách hàng để mô phỏng thu chậm cho gói: '
             + ', '.join(insufficient_delay) + '.'
+        )
+    tenor_ext = [x['ma_san_pham'] for x in ranking if x.get('tenor_extension_note')]
+    if tenor_ext:
+        out.append(
+            'Lưu ý kỳ hạn: thời gian sử dụng vốn vượt kỳ hạn tối đa theo catalog (nhưng không quá 1,5 lần); '
+            'RM cần xác minh khả năng gia hạn hoặc quay vòng khoản vay cho gói: '
+            + ', '.join(tenor_ext) + '.'
         )
     if structural_deficit:
         out.append(

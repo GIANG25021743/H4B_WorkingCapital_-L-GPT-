@@ -288,7 +288,7 @@ Tài liệu tái lập danh mục nghiệp vụ từ mã nguồn V3 và đề th
 ### NV53. Cổng an toàn khoản vay
 
 - **Đầu vào:** Kết quả sơ bộ, kỳ hạn, tiến độ, nhu cầu, thiếu hụt cơ cấu
-- **Xử lý / đầu ra:** Chặn nếu sơ bộ không đạt, giải ngân trễ, kỳ hạn vượt trần, tài trợ thiếu hoặc thiếu hụt cơ cấu.
+- **Xử lý / đầu ra:** Chặn nếu sơ bộ không đạt, giải ngân trễ, kỳ hạn vượt 1,5 lần trần catalog, tài trợ thiếu hoặc thiếu hụt cơ cấu; nếu nằm trong (1,0×, 1,5×] kỳ hạn catalog thì ghi chú RM xác minh khả năng gia hạn/quay vòng.
 
 ### NV54. Đối soát nguồn trả nợ
 

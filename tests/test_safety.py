@@ -61,7 +61,20 @@ class SafetyTests(unittest.TestCase):
     def test_late_draw(self):
         self.p['so_ngay_giai_ngan']='30'; e,*_=self.evaluate(); self.assertIn('LATE_DISBURSEMENT',e['safety_blockers']); self.assertEqual(e['dat_danh_gia_so_bo'],0)
     def test_tenor(self):
-        self.p['ky_han_toi_da_ngay']='100'; e,*_=self.evaluate(); self.assertIn('TENOR_EXCEEDED',e['safety_blockers']); self.assertEqual(e['dat_danh_gia_so_bo'],0)
+        # SME0009 + P-MB-WC uses 136 days: (1.25x, 1.5x] with maxdays=100 keeps penalty & adds RM note without TENOR_EXCEEDED
+        self.p['ky_han_toi_da_ngay']='100'; e,*_=self.evaluate()
+        self.assertNotIn('TENOR_EXCEEDED',e['safety_blockers'])
+        self.assertEqual(e['baseline_pass'],1)
+        self.assertTrue(e['tenor_extension_note'])
+        self.assertIn('gia hạn hoặc quay vòng',e['ghi_chu'])
+        # > 1.5x with maxdays=80 (136 > 120): blocked consistently in both baseline and safety
+        self.p['ky_han_toi_da_ngay']='80'; e2,*_=self.evaluate()
+        self.assertIn('TENOR_EXCEEDED',e2['safety_blockers'])
+        self.assertIn('BASELINE_REJECTED',e2['safety_blockers'])
+        self.assertIn('vuot_1_5_ky_han',e2['ly_do_loai_danh_gia'])
+        self.assertEqual(e2['baseline_pass'],0)
+        self.assertEqual(e2['dat_danh_gia_so_bo'],0)
+        self.assertEqual(e2['tenor_extension_note'],'')
     def test_cost(self):
         e,*_=self.evaluate(); expected=money(Decimal(e['so_tien_tai_tro_vnd'])*(Decimal(e['lai_suat_nam'])*e['so_ngay_su_dung_von']/365+Decimal(e['phi_pct']))); self.assertEqual(e['chi_phi_uoc_tinh_vnd'],expected)
     def test_missing_named_source(self):
