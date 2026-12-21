@@ -283,10 +283,95 @@ class SmeChatbotAiTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {'SME_CHATBOT_AI': '1'}), mock.patch.object(sme_chatbot, '_model', side_effect=fake):
             self.ask('Giải thích giúp mình vì sao dòng vốn của công ty hay căng vào cuối quý')
-        self.assertTrue(captured)
-        self.assertNotIn(self.snap['ten_doanh_nghiep'], captured[0])
-        self.assertNotIn(self.sme_id, captured[0])
-        self.assertNotIn('rejected_eligibility', captured[0])
+        self.assertGreaterEqual(len(captured), 2)  # lượt chọn ý định rồi lượt trả lời
+        for prompt in captured:
+            self.assertNotIn(self.snap['ten_doanh_nghiep'], prompt)
+            self.assertNotIn(self.sme_id, prompt)
+            self.assertNotIn('rejected_eligibility', prompt)
+        router_prompt = next(p for p in captured if p.startswith('Bạn phân loại'))
+        self.assertNotIn(str(self.snap['cashflow']['nhu_cau_von_btc_vnd']), router_prompt)  # lượt chọn ý định không nhận số liệu hồ sơ
+
+    # ---- AI xem lại ý định và hiển thị ý định ----
+    def _model_for(self, route: dict | Exception | None, answer_text: str = 'Mình chưa có thông tin đó.'):
+        def fake(prompt: str) -> dict:
+            if prompt.startswith('Bạn phân loại'):
+                if isinstance(route, Exception):
+                    raise route
+                return route if route is not None else {}
+            return {'tra_loi': answer_text}
+        return fake
+
+    def _ask_ai(self, text: str, route, pending: str = '', answer_text: str = 'Mình chưa có thông tin đó.'):
+        fake = self._model_for(route, answer_text)
+        with mock.patch.dict(os.environ, {'SME_CHATBOT_AI': '1'}), mock.patch.object(sme_chatbot, '_model', side_effect=fake) as m:
+            res = sme_chatbot.answer(text, self.sme_id, self.snap, pending, db_path=self.db)
+        return res, m
+
+    def test_rule_match_shows_intent_without_calling_ai(self) -> None:
+        res, m = self._ask_ai('Thiếu bao nhiêu tiền?', {'y_dinh': 'mo'})
+        m.assert_not_called()
+        self.assertEqual(res['y_dinh'], {'nhan': 'Nhu cầu vốn', 'nguon': 'quy_tac'})
+
+    def test_ambiguous_rule_match_is_reviewed_by_ai(self) -> None:
+        q = 'Thiếu bao nhiêu tiền và chi phí vay thế nào?'  # khớp cả nhánh chi phí lẫn nhu cầu vốn
+        res, m = self._ask_ai(q, {'y_dinh': 'nhu_cau_von', 'mo_ta': 'Bạn hỏi số tiền còn thiếu'})
+        self.assertEqual(m.call_count, 1)
+        self.assertIn('Nhu cầu vốn dự kiến', res['tra_loi'])
+        self.assertEqual(res['y_dinh'], {'nhan': 'Bạn hỏi số tiền còn thiếu', 'nguon': 'ai'})
+
+    def test_suspect_question_keeps_rule_answer_when_ai_unavailable_or_invalid(self) -> None:
+        q = 'Thiếu bao nhiêu tiền và chi phí vay thế nào?'
+        for route in (RuntimeError('mạng lỗi'), {'y_dinh': 'xoa_ho_so'}, None):
+            res, _ = self._ask_ai(q, route)
+            self.assertEqual(res['y_dinh']['nguon'], 'quy_tac')
+            self.assertIn('chi phí ước tính', res['tra_loi'])  # nhánh chi phí là nhánh quy tắc chọn trước
+
+    def test_week_mention_is_suspect_and_open_intent_goes_to_ai_answer(self) -> None:
+        res, m = self._ask_ai('Tại sao tuần 4 lại âm?', {'y_dinh': 'mo', 'mo_ta': 'Bạn hỏi lý do tuần 4 bị âm'}, answer_text='Tuần 4 âm vì chi lớn hơn thu.')
+        self.assertEqual(m.call_count, 2)
+        self.assertEqual(res['nguon'], 'ai')
+        self.assertIn('Tuần 4 âm', res['tra_loi'])
+        self.assertEqual(res['y_dinh'], {'nhan': 'Bạn hỏi lý do tuần 4 bị âm', 'nguon': 'ai'})
+
+    def test_unmatched_question_is_understood_by_ai_then_answered_by_engine(self) -> None:
+        nd = sme_chatbot.need_date(self.snap)
+        res, m = self._ask_ai('Mình phải chuẩn bị tiền vào lúc nào?', {'y_dinh': 'ngay_can_von', 'mo_ta': 'Bạn hỏi ngày cần có vốn'})
+        self.assertEqual(m.call_count, 1)  # chỉ lượt chọn ý định, số liệu do engine tính
+        self.assertIn(sme_chatbot._iso_to_vn(nd), res['tra_loi'])
+        self.assertEqual(res['y_dinh'], {'nhan': 'Bạn hỏi ngày cần có vốn', 'nguon': 'ai'})
+        self.assertEqual(res['da_luu'], [])
+
+    def test_provider_failure_makes_one_ai_call_not_two(self) -> None:
+        res, m = self._ask_ai('Công ty mình nên làm gì để dòng vốn bớt căng?', RuntimeError('503 UNAVAILABLE'))
+        self.assertEqual(m.call_count, 1)  # lượt chọn ý định lỗi thì không gọi tiếp lượt trả lời
+        self.assertEqual(res['nguon'], 'he_thong')
+        self.assertIn('Mình chưa hiểu rõ', res['tra_loi'])
+
+    def test_unmatched_open_question_is_answered_by_ai_with_label(self) -> None:
+        res, m = self._ask_ai('Công ty mình nên làm gì để dòng vốn bớt căng?', {'y_dinh': 'mo', 'mo_ta': 'Bạn hỏi cách cải thiện dòng vốn'})
+        self.assertEqual(m.call_count, 2)
+        self.assertEqual(res['nguon'], 'ai')
+        self.assertEqual(res['y_dinh']['nhan'], 'Bạn hỏi cách cải thiện dòng vốn')
+
+    def test_routed_answer_keeps_pending_state_and_chips(self) -> None:
+        res, _ = self._ask_ai('Mình phải chuẩn bị tiền vào lúc nào?', {'y_dinh': 'ngay_can_von', 'mo_ta': 'Ngày cần vốn'}, pending='uu_tien')
+        self.assertEqual(res['pending'], 'uu_tien')
+        self.assertEqual(res['goi_y'], sme_chatbot.PRIORITY_CHIPS)
+
+    def test_ai_cannot_trigger_saving_views(self) -> None:
+        before = len(list_sme_views(self.sme_id, include_history=True, db_path=self.db))
+        for route in ({'y_dinh': 'ghi_chu'}, {'y_dinh': 'ghi_quan_diem'}, {'y_dinh': 'uu_tien'}):
+            res, _ = self._ask_ai('Mình phải chuẩn bị tiền vào lúc nào?', route)
+            self.assertEqual(res['da_luu'], [])  # giá trị ngoài danh sách bị bỏ qua, AI không được lưu gì
+        self.assertEqual(len(list_sme_views(self.sme_id, include_history=True, db_path=self.db)), before)
+
+    def test_suspect_detection(self) -> None:
+        sus = sme_chatbot.is_suspect
+        det = sme_chatbot.detect_intents
+        for q in ('gói nào chi phí thấp nhất?', 'đáy dòng tiền là bao nhiêu?', 'thiếu bao nhiêu tiền?', 'ngày cần vốn là khi nào?'):
+            self.assertFalse(sus(q, det(q)), q)
+        for q in ('tại sao tuần 4 lại âm?', 'dòng tiền của tôi thế nào?', 'thiếu bao nhiêu tiền và chi phí vay thế nào?'):
+            self.assertTrue(sus(q, det(q)), q)
 
 
 if __name__ == '__main__':

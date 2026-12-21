@@ -668,7 +668,7 @@
     const c = state.smeChat;
     const msgs = c.messages.map((m) => (m.role === 'user'
       ? `<div class="mine">${esc(m.text)}</div>`
-      : `<div class="bot">${formatRmChatMarkdown(m.text)}${m.note ? `<small>${esc(m.note)}</small>` : ''}</div>`)).join('');
+      : `<div class="bot">${m.intent ? `<small>Mình hiểu bạn đang hỏi về: <b>${esc(m.intent.nhan)}</b>${m.intent.nguon === 'ai' ? ' (AI nhận diện)' : ''}</small>` : ''}${formatRmChatMarkdown(m.text)}${m.note ? `<small>${esc(m.note)}</small>` : ''}</div>`)).join('');
     const body = c.error
       ? `<div class="bot">${esc(c.error)}</div>`
       : (c.loaded ? msgs : '<div class="bot">Đang tải trợ lý…</div>');
@@ -721,7 +721,7 @@
       c.chips = res.goi_y || [];
       c.views = res.views || c.views;
       const note = `${res.nguon === 'ai' ? 'Do AI diễn giải từ số liệu hồ sơ' : 'Tính từ hồ sơ'} lúc ${res.tinh_luc}${(res.da_luu || []).length ? ' · Đã lưu quan điểm của bạn' : ''}`;
-      c.messages.push({ role: 'bot', text: res.tra_loi, note });
+      c.messages.push({ role: 'bot', text: res.tra_loi, note, intent: res.y_dinh || null });
     } catch (err) {
       c.messages.push({ role: 'bot', text: err.message || 'Không xử lý được câu hỏi này.' });
     } finally {
