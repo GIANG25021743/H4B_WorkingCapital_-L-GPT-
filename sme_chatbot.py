@@ -61,7 +61,8 @@ HELP = (
     '"Vay 2 tỷ trong 60 ngày thì chi phí bao nhiêu?", "Gói nào phù hợp?"\n'
     '- **Tính thử giả định:** "Nếu thu giảm 10% thì sao?", "Giả sử có thêm tài sản bảo đảm 3 tỷ"\n'
     '- **Ghi lại quan điểm:** số tiền muốn vay, ngày cần vốn, ưu tiên (chi phí thấp, nhanh, đủ tiền, an toàn), '
-    'việc có sẵn sàng thế chấp hay không.'
+    'việc có sẵn sàng thế chấp hay không.\n'
+    '- **Để lại ý kiến khác:** bắt đầu bằng "Góp ý:" hoặc "Ghi lại:".'
 )
 
 WHATIF_RE = re.compile(
@@ -69,6 +70,11 @@ WHATIF_RE = re.compile(
     r'\bnếu\b[^?\n]{0,90}\b(tăng|giảm|thêm|bớt|đổi|xuống|lên|đạt|có thêm|bổ sung|không còn|hết nợ quá hạn|cic|tuần\s*\d{1,2})',
     re.I,
 )
+# Chỉ lưu "Ý kiến khác" khi người dùng nói rõ là muốn để lại ý kiến; câu khác không tự ghi vào DB.
+NOTE_CUE_RE = re.compile(r'ghi (?:lại|nhận|chú)|góp ý|ý kiến|phản ánh|kiến nghị|đề nghị|lưu ý|nhắn (?:với|cho|tới|đến)', re.I)
+CHEAPEST_RE = re.compile(r'rẻ nhất|(?:chi phí|lãi suất|lãi)\s*(?:vay\s*)?(?:thấp nhất|ít nhất|rẻ nhất)', re.I)
+NEED_DATE_RE = re.compile(r'ngày cần (?:có )?(?:vốn|tiền)|khi nào (?:cần|phải có) (?:vốn|tiền)|cần (?:vốn|tiền) (?:trước|khi nào)', re.I)
+LOAN_SCENARIO_RE = re.compile(r'\bnếu\b[^?\n]{0,30}\bvay\b', re.I)
 QUESTION_RE = re.compile(r'\?|\b(bao nhiêu|thế nào|như thế nào|là gì|vì sao|tại sao|sao|nào)\b', re.I)
 
 
@@ -417,6 +423,62 @@ def ai_answer(q: str, snapshot: dict[str, Any] | None, history: list[dict[str, A
     return None
 
 
+def _cheapest_answer(snapshot: dict[str, Any] | None) -> str:
+    rows = (snapshot or {}).get('ranking') or []
+    if not snapshot:
+        return NO_ANALYSIS
+    if not rows:
+        return 'Hiện chưa có gói vay nào được xếp hạng nên chưa so sánh được chi phí.'
+    best = min(rows, key=lambda r: int(r['chi_phi_uoc_tinh_vnd']))
+    lines = [
+        f"Trong các gói hệ thống xếp hạng, gói có chi phí ước tính thấp nhất là **{best['ma_san_pham']}**: "
+        f"{rm_faq.vnd(best['chi_phi_uoc_tinh_vnd'])} (vay tối đa {rm_faq.vnd(best['so_tien_tai_tro_vnd'])}, phủ {rm_faq.pct(best['ty_le_dap_ung'])} nhu cầu)."
+    ]
+    for r in rows:
+        lines.append(
+            f"- #{r['hang']} **{r['ma_san_pham']}**: chi phí {rm_faq.vnd(r['chi_phi_uoc_tinh_vnd'])}, "
+            f"vay tối đa {rm_faq.vnd(r['so_tien_tai_tro_vnd'])}, phủ {rm_faq.pct(r['ty_le_dap_ung'])}."
+        )
+    lines.append(
+        'Lưu ý: mỗi gói được tính trên số tiền và số ngày khác nhau (gói vay ít hơn thì chi phí thấp hơn nhưng phủ ít nhu cầu hơn), '
+        'nên gói rẻ nhất chưa chắc là gói phù hợp nhất. Thứ hạng của hệ thống tổng hợp cả mức phủ, chi phí và tiến độ.'
+    )
+    return '\n'.join(lines)
+
+
+def _rate_answer(q: str, snapshot: dict[str, Any] | None, db_path: Path | str) -> str:
+    rows = (snapshot or {}).get('ranking') or []
+    if not snapshot:
+        return NO_ANALYSIS
+    if not rows:
+        return 'Hiện chưa có gói vay nào được xếp hạng nên chưa có lãi suất để nêu.'
+    mentioned = re.findall(r'P-[A-Za-z0-9-]+', q.upper())
+    picked = [r for r in rows if r['ma_san_pham'] in mentioned]
+    if mentioned and not picked:
+        return 'Mình chỉ nêu lãi suất cho các gói trong top xếp hạng: ' + ', '.join(r['ma_san_pham'] for r in rows) + '.'
+    lines = ['Lãi suất của các gói:']
+    for r in picked or rows:
+        fee = Decimal(str(load_product(r['ma_san_pham'], db_path=db_path)['phi_khoan_vay_pct']))
+        lines.append(f"- **{r['ma_san_pham']}**: {Decimal(str(r['lai_suat_nam'])) * 100:.2f}%/năm, phí khoản vay {fee * 100:.2f}%.")
+    return '\n'.join(lines)
+
+
+def _need_date_answer(snapshot: dict[str, Any] | None) -> str:
+    cf = _cf(snapshot)
+    if not cf:
+        return NO_ANALYSIS
+    if not int(cf.get('nhu_cau_von_btc_vnd') or 0):
+        return 'Theo dòng tiền dự báo, doanh nghiệp hiện chưa cần vay vốn nên chưa có ngày cần vốn.'
+    nd = need_date(snapshot)
+    if not nd:
+        return 'Hồ sơ chưa có ngày chi trọng yếu và dòng tiền không thấp hơn mức an toàn trong 26 tuần, nên chưa xác định được ngày cần vốn.'
+    if cf.get('ngay_chi_trong_yeu'):
+        why = 'đây là ngày chi trọng yếu doanh nghiệp đã khai báo'
+    else:
+        why = f"đây là đầu tuần {cf['tuan_thung_muc_an_toan_dau_tien']}, tuần đầu tiên dòng tiền thấp hơn mức an toàn"
+    return f'Doanh nghiệp cần có vốn trước ngày **{_iso_to_vn(nd)}** ({why}).'
+
+
 def _whatif_answer(
     q: str, sme_id: str, snapshot: dict[str, Any] | None, db_path: Path | str,
     history: list[dict[str, Any]] | None = None,
@@ -550,7 +612,15 @@ def answer(
             _save(sme_id, 'san_sang_the_chap', col, raw, db_path, saved)
             return done(_reply('Cảm ơn bạn, mình đã lưu quan điểm của bạn để chuyên viên ngân hàng tham khảo. Bạn muốn hỏi thêm số liệu nào không?', DEFAULT_CHIPS, '', 'he_thong'))
 
-    # 2. Tính thử giả định (không lưu quan điểm từ câu giả định)
+    # 2a. "Nếu vay X thì...": engine chỉ tính chi phí theo số tiền tùy ý, chưa mô phỏng lại dòng tiền theo số tiền đó
+    if LOAN_SCENARIO_RE.search(q) and whatif._parse_vnd(re.sub(r'\d+\s*(?:ngày|tuần|tháng)', ' ', q)):
+        note = (
+            '\n- Lưu ý: hệ thống chưa mô phỏng lại dòng tiền theo số tiền vay tùy ý. '
+            'Số dư sau khi vay chỉ được tính theo mức tối đa của từng gói trong bảng xếp hạng.'
+        )
+        return done(_reply(_cost_answer(q, snapshot, db_path) + note + '\n' + DISCLAIMER))
+
+    # 2b. Tính thử giả định (không lưu quan điểm từ câu giả định)
     if is_whatif_question(q):
         res = _whatif_answer(q, sme_id, snapshot, db_path, history)
         return done(_reply(res['tra_loi'], DEFAULT_CHIPS, '', res['nguon']))
@@ -577,11 +647,17 @@ def answer(
             return done(_reply('\n'.join(lines), DEFAULT_CHIPS, '', 'quan_diem'))
 
     # 4. Tính số liệu
+    if NEED_DATE_RE.search(q):
+        return done(_reply(_need_date_answer(snapshot)))
+    if CHEAPEST_RE.search(q):
+        return done(_reply(_cheapest_answer(snapshot) + '\n' + DISCLAIMER))
+    if re.search(r'lãi suất', q) and not re.search(r'chi phí|tiền lãi|phí vay|trả bao nhiêu|\d+\s*(?:ngày|tuần|tháng|tỷ|tỉ|triệu|tr)\b', q):
+        return done(_reply(_rate_answer(q, snapshot, db_path) + '\n' + DISCLAIMER))
     if re.search(r'chi phí|lãi|tiền lãi|phí vay|trả bao nhiêu', q) and re.search(r'vay|gói|p-|\d', q):
         return done(_reply(_cost_answer(q, snapshot, db_path) + '\n' + DISCLAIMER))
     if re.search(r'thiếu (?:bao nhiêu|vốn|tiền)|nhu cầu vốn|cần (?:vay )?bao nhiêu|vay bao nhiêu', q):
         return done(_reply(_need_answer(snapshot)))
-    if re.search(r'đáy|thấp nhất|âm|tuần nào|dòng tiền', q):
+    if re.search(r'đáy|thấp nhất|(?<!\w)âm(?!\w)|tuần nào|dòng tiền', q):
         return done(_reply(_trough_answer(snapshot)))
     if re.search(r'gói nào|phương án nào|xếp hạng|top|nên vay|gợi ý', q):
         return done(_reply(_ranking_answer(snapshot) + '\n' + DISCLAIMER))
@@ -591,8 +667,8 @@ def answer(
             return done(_reply('Mình chưa lưu quan điểm nào của bạn.'))
         return done(_reply('Quan điểm đã lưu của bạn:\n' + '\n'.join(f"- {v['nhan']}: **{v['gia_tri']}**" for v in views)))
 
-    # 5. Ý kiến tự do (không phải câu hỏi): lưu thành ghi chú
-    if not is_question and len(raw) >= 15:
+    # 5. Ý kiến tự do: chỉ lưu khi người dùng nói rõ là muốn để lại ý kiến, tránh ghi nhầm câu yêu cầu hoặc câu ngoài lề vào DB
+    if not is_question and len(raw) >= 15 and NOTE_CUE_RE.search(q):
         _save(sme_id, 'ghi_chu', raw[:1000], raw, db_path, saved)
         return done(_reply('Mình đã ghi lại ý kiến của bạn vào mục **Ý kiến khác**. Bạn cần mình tính số liệu nào không?', DEFAULT_CHIPS, '', 'quan_diem'))
 

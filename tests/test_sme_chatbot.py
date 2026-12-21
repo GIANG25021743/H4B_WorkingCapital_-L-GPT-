@@ -148,6 +148,61 @@ class SmeChatbotTests(unittest.TestCase):
         self.assertIn('chưa đủ dữ liệu', res['tra_loi'])
 
 
+class SmeChatbotRoutingTests(SmeChatbotTests):
+    """Hồi quy cho các câu trước đây bị chuyển sai nhánh. Kế thừa để dùng chung DB tạm và việc tắt AI."""
+
+    def n_views(self) -> int:
+        return len(list_sme_views(self.sme_id, include_history=True, db_path=self.db))
+
+    def test_cheapest_package_compares_cost_not_rank(self) -> None:
+        rows = self.snap['ranking']
+        best = min(rows, key=lambda r: int(r['chi_phi_uoc_tinh_vnd']))
+        for q in ('Gói nào chi phí thấp nhất?', 'Gói nào rẻ nhất?'):
+            text = self.ask(q)['tra_loi']
+            self.assertIn(f"gói có chi phí ước tính thấp nhất là **{best['ma_san_pham']}**", text)
+            for r in rows:
+                self.assertIn(r['ma_san_pham'], text)
+
+    def test_rate_question_states_rate_not_cost_formula(self) -> None:
+        top = self.snap['ranking'][0]
+        text = self.ask(f"Lãi suất gói {top['ma_san_pham']} là bao nhiêu?")['tra_loi']
+        self.assertIn(f"{Decimal(str(top['lai_suat_nam'])) * 100:.2f}%/năm", text)
+        self.assertNotIn('chi phí ước tính', text)
+
+    def test_rate_with_amount_and_days_still_calculates_cost(self) -> None:
+        top = self.snap['ranking'][0]
+        text = self.ask(f"Lãi suất gói {top['ma_san_pham']} vay 1 tỷ trong 30 ngày thì phải trả bao nhiêu?")['tra_loi']
+        self.assertIn('chi phí ước tính', text)
+
+    def test_if_borrow_amount_is_not_answered_with_unchanged_trough(self) -> None:
+        res = self.ask('Nếu tôi vay 2 tỷ thì dòng tiền thế nào?')
+        self.assertIn(sme_chatbot.rm_faq.vnd(2_000_000_000), res['tra_loi'])
+        self.assertIn('chưa mô phỏng lại dòng tiền', res['tra_loi'])
+        self.assertEqual(res['da_luu'], [])
+
+    def test_need_date_question(self) -> None:
+        nd = sme_chatbot.need_date(self.snap)
+        res = self.ask('Ngày cần vốn là khi nào?')
+        self.assertIn(sme_chatbot._iso_to_vn(nd), res['tra_loi'])
+        self.assertEqual(res['da_luu'], [])
+
+    def test_requests_and_small_talk_are_not_saved_as_notes(self) -> None:
+        before = self.n_views()
+        for text in ('Cho mình biết các khoản phải thu quá hạn', 'Hôm nay trời đẹp quá', 'Tôi sợ vay nhiều rủi ro lắm'):
+            res = self.ask(text)
+            self.assertEqual(res['da_luu'], [], text)
+            self.assertNotEqual(res['nguon'], 'quan_diem', text)
+        self.assertEqual(self.n_views(), before)
+
+    def test_explicit_note_is_still_saved(self) -> None:
+        res = self.ask('Góp ý: mong ngân hàng gọi điện trước khi đến văn phòng')
+        self.assertEqual({s['kind'] for s in res['da_luu']}, {'ghi_chu'})
+
+    def test_am_keyword_needs_word_boundary(self) -> None:
+        res = self.ask('Tâm trạng của bạn thế nào?')
+        self.assertNotIn('Số dư thấp nhất', res['tra_loi'])
+
+
 class SmeChatbotAiTests(unittest.TestCase):
     """Lớp AI của chatbot SME: dùng mô hình giả, không gọi mạng."""
 
