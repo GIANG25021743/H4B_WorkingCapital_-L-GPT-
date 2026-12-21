@@ -213,6 +213,14 @@ def _insert_sql(table: str, cols: tuple[str, ...], replace: bool = True) -> str:
     return f'{verb} INTO {table} ({col_list}) VALUES ({placeholders})'
 
 
+def _upsert_sql(table: str, cols: tuple[str, ...], key: str) -> str:
+    """Cập nhật tại chỗ theo khóa. Không dùng INSERT OR REPLACE cho bảng có bảng con: REPLACE xóa dòng cũ
+    nên ON DELETE CASCADE xóa luôn dữ liệu của các bảng con (tín dụng, dòng tiền, công nợ, tài khoản...)."""
+    placeholders = ', '.join('?' for _ in cols)
+    updates = ', '.join(f'{c} = excluded.{c}' for c in cols if c != key)
+    return f'INSERT INTO {table} ({", ".join(cols)}) VALUES ({placeholders}) ON CONFLICT({key}) DO UPDATE SET {updates}'
+
+
 def _to_engine_dict(row: sqlite3.Row | dict[str, Any]) -> dict[str, str]:
     return {k: ('' if v is None else str(v)) for k, v in dict(row).items()}
 
@@ -1093,7 +1101,7 @@ def update_sme_profile_section(
             merged['nganh'] = SECTOR_LABELS.get(str(merged['ma_nganh']), '')
         with conn:
             conn.execute(
-                _insert_sql('sme_profiles', (*PROFILE_COLS, 'updated_at')),
+                _upsert_sql('sme_profiles', (*PROFILE_COLS, 'updated_at'), 'sme_id'),
                 (*_coerce_tuple(merged, PROFILE_COLS), now),
             )
         updated = conn.execute('SELECT * FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone()
@@ -1120,7 +1128,7 @@ def update_financial_assessment_section(
             merged['so_du_so_sach_vnd'] = merged['tien_kha_dung_vnd']
         with conn:
             conn.execute(
-                _insert_sql('sme_financial_assessments', (*ASSESSMENT_COLS, 'updated_at')),
+                _upsert_sql('sme_financial_assessments', (*ASSESSMENT_COLS, 'updated_at'), 'case_id'),
                 (*_coerce_tuple(merged, ASSESSMENT_COLS), now),
             )
         updated = conn.execute('SELECT * FROM sme_financial_assessments WHERE case_id = ?', (sid,)).fetchone()
@@ -1625,6 +1633,68 @@ def get_analysis_runs(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH) -> lis
             (sme_id,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+VIEW_KINDS = ('xac_nhan_nhu_cau', 'so_tien_mong_muon', 'ngay_can_von', 'uu_tien', 'san_sang_the_chap', 'ghi_chu')
+
+
+def save_sme_view(
+    sme_id: str,
+    kind: str,
+    value: str,
+    source_text: str = '',
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Lưu một quan điểm của doanh nghiệp. Bản hiện hành cùng loại chuyển thành lịch sử (superseded = 1)."""
+    if kind not in VIEW_KINDS:
+        raise ValueError(f'Loại quan điểm không hợp lệ: {kind}')
+    val = str(value).strip()
+    if not val:
+        raise ValueError('Nội dung quan điểm trống')
+    sid = str(sme_id).strip()
+    with connect(db_path) as conn:
+        with conn:
+            conn.execute(
+                'UPDATE sme_borrowing_views SET superseded = 1 WHERE sme_id = ? AND kind = ? AND superseded = 0',
+                (sid, kind),
+            )
+            cur = conn.execute(
+                'INSERT INTO sme_borrowing_views (sme_id, kind, value, source_text, created_at) VALUES (?, ?, ?, ?, ?)',
+                (sid, kind, val[:1000], str(source_text)[:1000], _now_iso()),
+            )
+        return dict(conn.execute('SELECT * FROM sme_borrowing_views WHERE view_id = ?', (cur.lastrowid,)).fetchone())
+
+
+def list_sme_views(
+    sme_id: str,
+    include_history: bool = False,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    sql = 'SELECT * FROM sme_borrowing_views WHERE sme_id = ?'
+    if not include_history:
+        sql += ' AND superseded = 0'
+    with connect(db_path) as conn:
+        return [dict(r) for r in conn.execute(sql + ' ORDER BY view_id', (str(sme_id).strip(),)).fetchall()]
+
+
+def add_sme_chat_message(sme_id: str, role: str, text: str, db_path: Path | str = DEFAULT_DB_PATH) -> None:
+    if role not in ('user', 'bot'):
+        raise ValueError('role phải là user hoặc bot')
+    with connect(db_path) as conn:
+        with conn:
+            conn.execute(
+                'INSERT INTO sme_chat_messages (sme_id, role, text, created_at) VALUES (?, ?, ?, ?)',
+                (str(sme_id).strip(), role, str(text)[:4000], _now_iso()),
+            )
+
+
+def list_sme_chat_messages(sme_id: str, limit: int = 40, db_path: Path | str = DEFAULT_DB_PATH) -> list[dict[str, Any]]:
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            'SELECT role, text, created_at FROM sme_chat_messages WHERE sme_id = ? ORDER BY message_id DESC LIMIT ?',
+            (str(sme_id).strip(), int(limit)),
+        ).fetchall()
+    return [dict(r) for r in reversed(rows)]
 
 
 def _cli() -> None:

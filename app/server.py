@@ -37,10 +37,12 @@ from storage.db import (
     ensure_ready_db,
     get_analysis_runs,
     get_consent,
+    add_sme_chat_message,
     get_latest_review,
     get_purpose,
     list_reviews,
     list_session_events,
+    list_sme_chat_messages,
     load_sme_bundle,
     login_rm_account,
     login_sme_account,
@@ -188,6 +190,11 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     history: list[ChatMessage] = Field(default_factory=list)
+
+
+class SmeChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+    pending: str = Field(default='', max_length=20)
 
 
 class WhatIfRequest(BaseModel):
@@ -943,6 +950,62 @@ def api_advise(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
 @app.get('/api/me/history')
 def api_history(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
     return {'sme_id': sess['sme_id'], 'runs': get_analysis_runs(sess['sme_id'], db_path=get_db_path())}
+
+
+def _now_hhmm() -> str:
+    return time.strftime('%H:%M %d/%m/%Y')
+
+
+_CHAT_PENDING = {'', 'xac_nhan', 'so_tien', 'ngay', 'uu_tien', 'the_chap'}
+
+
+def _chat_snapshot(sme_id: str) -> dict[str, Any] | None:
+    """Số liệu tính lại từ hồ sơ hiện tại, không dùng bản chụp đã gửi RM (bản đó đứng yên sau khi gửi)."""
+    import sme_chatbot
+
+    return sme_chatbot.fresh_snapshot(sme_id, db_path=get_db_path())
+
+
+@app.get('/api/me/chat')
+def api_sme_chat_state(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """Lịch sử chat, quan điểm đã lưu và lời mở đầu của chatbot SME.
+
+    Lời mở đầu được tính lại ở mỗi lần gọi từ hồ sơ hiện tại và không lưu vào lịch sử, để không giữ số cũ.
+    """
+    import sme_chatbot
+
+    sme_id, db_p = sess['sme_id'], get_db_path()
+    messages = list_sme_chat_messages(sme_id, db_path=db_p)
+    opening = sme_chatbot.start(_chat_snapshot(sme_id))
+    has_user_msg = any(m['role'] == 'user' for m in messages)
+    return {
+        'opening': opening['tra_loi'],
+        'messages': messages,
+        'goi_y': sme_chatbot.DEFAULT_CHIPS if has_user_msg else opening['goi_y'],
+        'pending': '' if has_user_msg else opening['pending'],
+        'views': sme_chatbot.views_for_display(sme_id, db_path=db_p),
+    }
+
+
+@app.post('/api/me/chat')
+def api_sme_chat(req: SmeChatRequest, sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """Chatbot SME: tính số liệu bằng engine và lưu quan điểm về khoản vay sắp tới."""
+    import sme_chatbot
+
+    if req.pending not in _CHAT_PENDING:
+        raise HTTPException(status_code=400, detail='Trạng thái hội thoại không hợp lệ.')
+    sme_id, db_p = sess['sme_id'], get_db_path()
+    try:
+        history = list_sme_chat_messages(sme_id, limit=6, db_path=db_p)  # lấy trước khi lưu câu hỏi mới
+        res = sme_chatbot.answer(req.message, sme_id, _chat_snapshot(sme_id), req.pending, db_path=db_p, history=history)
+    except (ValueError, KeyError, sqlite3.Error) as exc:
+        logging.getLogger(__name__).exception('SME chatbot failed')
+        raise HTTPException(status_code=400, detail='Không xử lý được câu hỏi này. Vui lòng thử diễn đạt lại.') from exc
+    add_sme_chat_message(sme_id, 'user', req.message, db_path=db_p)
+    add_sme_chat_message(sme_id, 'bot', res['tra_loi'], db_path=db_p)
+    res['views'] = sme_chatbot.views_for_display(sme_id, db_path=db_p)
+    res['tinh_luc'] = _now_hhmm()
+    return res
 
 
 # ---------------------------------------------------------------- RM

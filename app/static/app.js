@@ -127,7 +127,14 @@
     rmSuggestions: [],
     rmChat: [], // [{role, html, rawText, draftNote}]
     rmChatSending: false,
+
+    // Trợ lý số liệu của SME (/api/me/chat): hỏi số liệu, tính thử giả định, lưu quan điểm về khoản vay
+    smeChat: freshSmeChat(),
   };
+
+  function freshSmeChat() {
+    return { loaded: false, loading: false, busy: false, pending: '', chips: [], messages: [], views: [], error: '' };
+  }
 
   let noticeTimer = null;
   function notice(text) {
@@ -139,6 +146,7 @@
   }
 
   function setAuthSession(token, role) {
+    state.smeChat = freshSmeChat();
     state.token = token || '';
     state.role = role || '';
     if (state.token) {
@@ -655,6 +663,74 @@
       <p class="hint">${effect} Hồ sơ chung hiện thiếu ${cp.missing_docs_count}/${cp.total_docs_count} giấy tờ. Xác nhận mức ưu tiên để hệ thống xếp hạng, chạy chấm chéo và gửi chuyên viên RM.</p>`;
   }
 
+  // ---------- Trợ lý số liệu cho SME ----------
+  function renderSmeAssistant() {
+    const c = state.smeChat;
+    const msgs = c.messages.map((m) => (m.role === 'user'
+      ? `<div class="mine">${esc(m.text)}</div>`
+      : `<div class="bot">${formatRmChatMarkdown(m.text)}${m.note ? `<small>${esc(m.note)}</small>` : ''}</div>`)).join('');
+    const body = c.error
+      ? `<div class="bot">${esc(c.error)}</div>`
+      : (c.loaded ? msgs : '<div class="bot">Đang tải trợ lý…</div>');
+    const views = (c.views || []).map((v) => kv(v.nhan, v.gia_tri)).join('');
+    return `<section class="card" id="sme-assist">
+      <p class="eyebrow">Trợ lý số liệu</p>
+      <h2>Hỏi số liệu, thử giả định, nêu quan điểm</h2>
+      <p class="muted">Ví dụ: <i>“Đáy dòng tiền là bao nhiêu?”</i>, <i>“Vay 2 tỷ trong 60 ngày thì chi phí bao nhiêu?”</i>, <i>“Nếu thu giảm 10% thì sao?”</i>.</p>
+      <div class="conversation" id="sme-assist-log">${body}</div>
+      <div class="chips">${(c.chips || []).map((x) => `<button type="button" class="chip" data-smeq="${esc(x)}" ${c.busy ? 'disabled' : ''}>${esc(x)}</button>`).join('')}</div>
+      <form id="sme-assist-form" class="row ask">
+        <input id="sme-assist-input" placeholder="Hỏi số liệu hoặc nêu quan điểm về khoản vay…" aria-label="Câu hỏi cho trợ lý số liệu" required maxlength="1000" autocomplete="off" ${c.busy ? 'disabled' : ''}>
+        <button class="btn primary" type="submit" ${c.busy ? 'disabled' : ''}>${c.busy ? 'Đang tính…' : 'Gửi ↑'}</button>
+      </form>
+      ${views ? `<details class="detail" open><summary>Quan điểm của bạn đã lưu</summary>${views}<small>Nói lại bất cứ lúc nào để cập nhật. Chuyên viên ngân hàng có thể tham khảo các thông tin này.</small></details>` : ''}
+      <small>Số liệu do engine của hệ thống tính từ hồ sơ hiện tại. Câu hỏi mở và việc tách giả định có thể dùng AI (đã ẩn thông tin định danh). Kết quả chỉ mang tính tham khảo, chưa phải phê duyệt vay.</small>
+    </section>`;
+  }
+
+  async function loadSmeAssistant() {
+    const c = state.smeChat;
+    if (c.loading || c.loaded) return;
+    c.loading = true;
+    try {
+      const res = await apiFetch('/api/me/chat');
+      c.messages = [{ role: 'bot', text: res.opening }, ...(res.messages || []).map((m) => ({ role: m.role === 'user' ? 'user' : 'bot', text: m.text }))];
+      c.pending = res.pending || '';
+      c.chips = res.goi_y || [];
+      c.views = res.views || [];
+      c.error = '';
+    } catch (err) {
+      c.error = err.message || 'Không tải được trợ lý số liệu.';
+    } finally {
+      c.loading = false;
+      c.loaded = true;
+    }
+    if (state.step === 2) render();
+  }
+
+  async function sendSmeAssistant(rawMsg) {
+    const c = state.smeChat;
+    const message = String(rawMsg || '').trim();
+    if (!message || c.busy) return;
+    c.busy = true;
+    c.messages.push({ role: 'user', text: message });
+    render();
+    try {
+      const res = await apiFetch('/api/me/chat', { method: 'POST', body: JSON.stringify({ message, pending: c.pending }) });
+      c.pending = res.pending || '';
+      c.chips = res.goi_y || [];
+      c.views = res.views || c.views;
+      const note = `${res.nguon === 'ai' ? 'Do AI diễn giải từ số liệu hồ sơ' : 'Tính từ hồ sơ'} lúc ${res.tinh_luc}${(res.da_luu || []).length ? ' · Đã lưu quan điểm của bạn' : ''}`;
+      c.messages.push({ role: 'bot', text: res.tra_loi, note });
+    } catch (err) {
+      c.messages.push({ role: 'bot', text: err.message || 'Không xử lý được câu hỏi này.' });
+    } finally {
+      c.busy = false;
+      render();
+      el('sme-assist-input')?.focus({ preventScroll: true });
+    }
+  }
+
   function renderPriority() {
     const tables = (state.bundle && state.bundle.tables) || {};
     const prof = tables.sme_profile || {};
@@ -706,6 +782,7 @@
               <button type="button" class="btn linebtn small" data-act="copy-accountant" id="accBtn">Sao chép tóm tắt cho kế toán</button>
             </div>
           </section>
+          ${renderSmeAssistant()}
         </div>
 
         <section class="card allocation">
@@ -2047,6 +2124,9 @@
 
     const chatbox = el('chatbox');
     if (chatbox) chatbox.scrollTop = chatbox.scrollHeight;
+    const assistLog = el('sme-assist-log');
+    if (assistLog) assistLog.scrollTop = assistLog.scrollHeight;
+    if (state.step === 2 && state.role === 'sme' && !state.smeChat.loaded && !state.smeChat.loading) loadSmeAssistant();
   }
 
   // ==================== HÀNH ĐỘNG NGHIỆP VỤ ====================
@@ -2316,6 +2396,10 @@
         sendRmChatQuestion();
         return;
       }
+      if (id === 'sme-assist-form') {
+        sendSmeAssistant(el('sme-assist-input').value);
+        return;
+      }
 
       runTask(async () => {
         if (id === 'intake-sme-form') {
@@ -2475,6 +2559,10 @@
       }
       if (d.rmq) {
         sendRmChatQuestion(d.rmq);
+        return;
+      }
+      if (d.smeq) {
+        sendSmeAssistant(d.smeq);
         return;
       }
       if (d.insertNote != null) {

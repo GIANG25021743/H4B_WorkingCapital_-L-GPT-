@@ -283,3 +283,24 @@ CREATE TABLE IF NOT EXISTS sme_session_events (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_session_events_sme ON sme_session_events(sme_id, event_id);
+-- Quan điểm của doanh nghiệp về khoản vay sắp tới, thu thập qua chatbot SME. Mỗi loại chỉ có một bản hiện hành (superseded = 0); bản cũ giữ lại làm lịch sử.
+CREATE TABLE IF NOT EXISTS sme_borrowing_views (
+    view_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('xac_nhan_nhu_cau', 'so_tien_mong_muon', 'ngay_can_von', 'uu_tien', 'san_sang_the_chap', 'ghi_chu')),
+    value TEXT NOT NULL,
+    source_text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS idx_sme_views_sme ON sme_borrowing_views(sme_id, superseded, kind);
+
+-- Lịch sử hội thoại của chatbot SME.
+CREATE TABLE IF NOT EXISTS sme_chat_messages (
+    message_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user', 'bot')),
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sme_chat_sme ON sme_chat_messages(sme_id, message_id);
