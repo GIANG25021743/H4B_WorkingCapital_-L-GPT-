@@ -996,7 +996,7 @@ def api_sme_chat(req: SmeChatRequest, sess: dict[str, Any] = Depends(require_aut
         raise HTTPException(status_code=400, detail='Trạng thái hội thoại không hợp lệ.')
     sme_id, db_p = sess['sme_id'], get_db_path()
     try:
-        history = list_sme_chat_messages(sme_id, limit=6, db_path=db_p)  # lấy trước khi lưu câu hỏi mới
+        history = list_sme_chat_messages(sme_id, limit=12, db_path=db_p)  # lấy trước khi lưu câu hỏi mới
         res = sme_chatbot.answer(req.message, sme_id, _chat_snapshot(sme_id), req.pending, db_path=db_p, history=history)
     except (ValueError, KeyError, sqlite3.Error) as exc:
         logging.getLogger(__name__).exception('SME chatbot failed')

@@ -365,6 +365,106 @@ class SmeChatbotAiTests(unittest.TestCase):
             self.assertEqual(res['da_luu'], [])  # giá trị ngoài danh sách bị bỏ qua, AI không được lưu gì
         self.assertEqual(len(list_sme_views(self.sme_id, include_history=True, db_path=self.db)), before)
 
+    # ---- hiểu hội thoại dài, tin nhắn ngắn và câu nối tiếp ----
+    def _hist(self, last_bot: str) -> list[dict]:
+        top = self.snap['ranking'][0]['ma_san_pham']
+        return [
+            {'role': 'user', 'text': f'Chi phí vay gói {top} là bao nhiêu?'},
+            {'role': 'bot', 'text': last_bot},
+        ]
+
+    def _ask_ctx(self, text: str, rewrite, history: list[dict], answer_text: str = 'Mình chưa có thông tin đó.'):
+        def fake(prompt: str) -> dict:
+            if prompt.startswith('Bạn viết lại'):
+                if isinstance(rewrite, Exception):
+                    raise rewrite
+                return rewrite
+            if prompt.startswith('Bạn phân loại'):
+                return {'y_dinh': 'mo', 'mo_ta': ''}
+            return {'tra_loi': answer_text}
+
+        with mock.patch.dict(os.environ, {'SME_CHATBOT_AI': '1'}), mock.patch.object(sme_chatbot, '_model', side_effect=fake) as m:
+            res = sme_chatbot.answer(text, self.sme_id, self.snap, '', db_path=self.db, history=history)
+        return res, m
+
+    def test_followup_with_reference_is_rewritten_and_answered_by_engine(self) -> None:
+        second = self.snap['ranking'][1]
+        res, _ = self._ask_ctx(
+            'Còn gói thứ hai?',
+            {'cau_hoi': f"Lãi suất gói {second['ma_san_pham']} là bao nhiêu?", 'ro_nghia': True},
+            self._hist('Gói **P-VPB-FACT** có chi phí ước tính 116.097.452 đ.'),
+        )
+        self.assertEqual(res['dien_giai'], f"Lãi suất gói {second['ma_san_pham']} là bao nhiêu?")
+        self.assertIn(second['ma_san_pham'], res['tra_loi'])
+        self.assertIn(f"{Decimal(str(second['lai_suat_nam'])) * 100:.2f}%/năm", res['tra_loi'])
+        self.assertEqual(res['da_luu'], [])
+
+    def test_short_answer_to_assistant_question_is_completed(self) -> None:
+        res, _ = self._ask_ctx(
+            '2 tỷ thôi',
+            {'cau_hoi': 'Chi phí vay 2 tỷ là bao nhiêu?', 'ro_nghia': True},
+            self._hist('Bạn muốn mình tính chi phí vay cho số tiền nào?'),
+        )
+        self.assertIn(sme_chatbot.rm_faq.vnd(2_000_000_000), res['tra_loi'])
+        self.assertEqual(res['y_dinh']['nhan'], 'Chi phí vay theo số tiền và kỳ hạn')
+
+    def test_rewrite_with_invented_number_is_rejected(self) -> None:
+        res, _ = self._ask_ctx(
+            '2 tỷ thôi',
+            {'cau_hoi': 'Chi phí vay 7 tỷ trong 45 ngày là bao nhiêu?', 'ro_nghia': True},
+            self._hist('Bạn muốn mình tính chi phí vay cho số tiền nào?'),
+        )
+        self.assertNotIn('dien_giai', res)
+        self.assertNotIn(sme_chatbot.rm_faq.vnd(7_000_000_000), res['tra_loi'])
+
+    def test_unsure_or_failed_rewrite_is_ignored(self) -> None:
+        for rewrite in ({'cau_hoi': 'Chi phí vay là bao nhiêu?', 'ro_nghia': False}, RuntimeError('503'), {'cau_hoi': '', 'ro_nghia': True}):
+            res, _ = self._ask_ctx('ừ', rewrite, self._hist('Bạn cần mình tính số liệu nào không?'))
+            self.assertNotIn('dien_giai', res)
+
+    def test_self_contained_short_question_skips_rewrite(self) -> None:
+        res, m = self._ask_ctx('Thiếu bao nhiêu tiền?', {'cau_hoi': 'x', 'ro_nghia': True}, self._hist('Gói P-VPB-FACT ...'))
+        m.assert_not_called()
+        self.assertNotIn('dien_giai', res)
+
+    def test_no_history_means_no_rewrite_call(self) -> None:
+        res, m = self._ask_ctx('Còn gói thứ hai?', {'cau_hoi': 'x', 'ro_nghia': True}, [])
+        self.assertFalse(any(c.args[0].startswith('Bạn viết lại') for c in m.call_args_list))
+
+    def test_rewritten_text_is_never_used_to_save_views(self) -> None:
+        before = len(list_sme_views(self.sme_id, include_history=True, db_path=self.db))
+        res, _ = self._ask_ctx(
+            'ừ',
+            {'cau_hoi': 'Mình muốn vay 2 tỷ và ưu tiên chi phí thấp', 'ro_nghia': True},
+            [{'role': 'user', 'text': 'Chi phí vay 2 tỷ là bao nhiêu?'}, {'role': 'bot', 'text': 'Bạn có muốn vay 2 tỷ và ưu tiên chi phí thấp không?'}],
+        )
+        self.assertEqual(res['da_luu'], [])
+        self.assertEqual(len(list_sme_views(self.sme_id, include_history=True, db_path=self.db)), before)
+
+    def test_long_conversation_keeps_saved_views_and_recent_window(self) -> None:
+        save_sme_view(self.sme_id, 'so_tien_mong_muon', '3000000000', db_path=self.db)
+        history = []
+        for i in range(1, 15):
+            history.append({'role': 'user', 'text': f'CAU{i:02d}'})
+            history.append({'role': 'bot', 'text': f'TRALOI{i:02d}'})
+        captured: list[str] = []
+
+        def fake(prompt: str) -> dict:
+            captured.append(prompt)
+            if prompt.startswith('Bạn viết lại'):
+                return {'cau_hoi': 'x', 'ro_nghia': False}
+            return {'y_dinh': 'mo', 'mo_ta': ''} if prompt.startswith('Bạn phân loại') else {'tra_loi': 'Bạn đã nói muốn vay 3.000.000.000 đ.'}
+
+        with mock.patch.dict(os.environ, {'SME_CHATBOT_AI': '1'}), mock.patch.object(sme_chatbot, '_model', side_effect=fake):
+            res = sme_chatbot.answer('Vậy còn phần bạn nói lúc đầu?', self.sme_id, self.snap, '', db_path=self.db, history=history)
+        rewrite_prompt = next(p for p in captured if p.startswith('Bạn viết lại'))
+        self.assertIn('TRALOI14', rewrite_prompt)  # tin gần nhất có mặt
+        self.assertNotIn('CAU01', rewrite_prompt)  # tin quá cũ ngoài cửa sổ 12 tin
+        self.assertIn('Số tiền muốn vay', rewrite_prompt)  # nhưng ý đã nêu vẫn còn nhờ quan điểm đã lưu
+        self.assertIn('3.000.000.000', rewrite_prompt)
+        self.assertEqual(res['nguon'], 'ai')
+        self.assertIn('3.000.000.000', res['tra_loi'])  # AI được nhắc lại số doanh nghiệp tự nêu
+
     def test_suspect_detection(self) -> None:
         sus = sme_chatbot.is_suspect
         det = sme_chatbot.detect_intents
