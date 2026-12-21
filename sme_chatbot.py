@@ -324,7 +324,13 @@ AI_RANKING_COLS = (
 
 SME_STYLE = """Bạn là trợ lý hỗ trợ chủ doanh nghiệp (SME) hiểu số liệu vốn lưu động của chính họ. Viết tiếng Việt, ngắn gọn, dễ hiểu.
 QUY TẮC BẮT BUỘC
-1. Chỉ dùng số liệu trong phần DỮ LIỆU. Chép nguyên số VND. Không tự tính tổng, tỷ lệ hay số mới. Không đổi thứ hạng gói.
+1. TUYỆT ĐỐI KHÔNG tự viết con số nào (tiền, tuần, ngày, phần trăm, số gói, thời hạn). Mọi con số phải viết bằng chỗ giữ chỗ để hệ thống tính và điền:
+   - {{tên_giá_trị}} lấy thẳng từ DỮ LIỆU. Tên giá trị = đường dẫn khóa nối bằng dấu "_", phần tử danh sách đánh số từ 1.
+     Ví dụ: {{cashflow_nhu_cau_von_btc_vnd}}, {{cashflow_tuan_so_du_thap_nhat}}, {{ranking_2_chi_phi_uoc_tinh_vnd}}.
+   - Công thức chỉ gồm + - * / giữa các tên giá trị, ví dụ {{ranking_2_chi_phi_uoc_tinh_vnd - ranking_1_chi_phi_uoc_tinh_vnd}}. Không tự nhẩm kết quả.
+   - Định dạng thêm sau dấu | : vnd (tiền, mặc định cho tên kết thúc bằng _vnd), pct (phần trăm, giá trị là tỷ lệ 0..1), pct2, so, ngay. Ví dụ {{ranking_1_ty_le_dap_ung | pct}}.
+   Chỉ được viết thẳng con số mà chính doanh nghiệp đã nêu trong câu hỏi. Không viết số bằng chữ ("bốn tỷ"). Không đổi thứ hạng gói.
+   Nếu dữ liệu không có giá trị cần thiết, nói rõ là chưa có, không suy đoán con số.
 2. Không quyết định duyệt hay từ chối khoản vay. Nhắc rằng chuyên viên ngân hàng (RM) xem xét và quyết định cuối cùng.
 3. Nếu dữ liệu không có thông tin được hỏi, nói rõ là chưa có, không suy đoán.
 4. Câu hỏi ngoài phạm vi vốn lưu động và hồ sơ của doanh nghiệp: nói rõ ngoài phạm vi, không trả lời.
@@ -462,12 +468,16 @@ def ai_answer(
     if not ai_enabled() or not snapshot or not _cf(snapshot):
         return None
     try:
+        import number_guard
         from advisor import _strip_identifiers, load_skill
         from rm_chatbot import check_answer
 
         guardrails, _ = load_skill()
         data = _strip_identifiers({k: snapshot[k] for k in AI_FIELDS if k in snapshot})
         data['ranking'] = [{c: r[c] for c in AI_RANKING_COLS if c in r} for r in data.get('ranking') or []]
+        slots = number_guard.build_slots(data)
+        # Chữ số doanh nghiệp tự nêu (câu hỏi, các lượt trước của họ, quan điểm đã lưu) được nhắc lại nguyên văn
+        user_literals = number_guard.allowed_literals(q, saved_views, *[str(h.get('text', '')) for h in (history or []) if h.get('role') == 'user'])
         hist = _history_text(history)
         prompt = (
             SME_STYLE + '\nRÀO CHẮN BẮT BUỘC (analysis_skill/SKILL.md):\n' + guardrails
@@ -479,12 +489,18 @@ def ai_answer(
         feedback = ''
         for _ in range(2):
             out = _model(prompt + feedback)
-            # Số doanh nghiệp tự nêu và đã lưu (ví dụ số tiền muốn vay) cũng được phép nhắc lại
-            own = [int(re.sub(r'[.,]', '', m)) for m in re.findall(r'\d[\d.,]*\d', saved_views)]
-            errs = check_answer(out, [data, own])
+            out = out if isinstance(out, dict) else {}
+            # Điền số bằng công thức của hệ thống; câu có số AI tự viết hoặc chỗ giữ chỗ sai bị từ chối và gửi lại cho AI sửa
+            rendered, errs, computed = number_guard.render(str(out.get('tra_loi', '')), slots, user_literals)
             if not errs:
-                return str(out['tra_loi']).strip() + '\n' + DISCLAIMER
-            feedback = '\n\nLẦN TRƯỚC BỊ TỪ CHỐI VÌ: ' + '; '.join(errs) + '\nHãy sửa và trả lại JSON.'
+                own = [int(d) for d in user_literals if d]
+                errs = check_answer({'tra_loi': rendered}, [data, own, computed])
+            if not errs:
+                return rendered.strip() + '\n' + DISCLAIMER
+            feedback = (
+                '\n\nLẦN TRƯỚC BỊ TỪ CHỐI VÌ: ' + '; '.join(errs[:6])
+                + f'\nMột số tên giá trị hợp lệ: {number_guard.slot_hint(slots)}.\nHãy sửa và trả lại JSON.'
+            )
     except Exception as exc:
         if type(exc).__name__ != 'MissingApiKey':
             logging.getLogger(__name__).exception('SME chatbot AI answer failed')
@@ -735,7 +751,14 @@ def route_intent(raw: str, history: list[dict[str, Any]] | None = None) -> tuple
         intent = str(out.get('y_dinh', '')).strip()
         if intent not in ROUTABLE and intent != 'mo':
             return None
-        return intent, ' '.join(str(out.get('mo_ta') or '').split())[:120]
+        desc = ' '.join(str(out.get('mo_ta') or '').split())[:120]
+        # Mô tả ý định hiển thị cho người dùng: không được chứa con số mà người dùng chưa từng nêu
+        import number_guard
+
+        known = number_guard.allowed_literals(raw, hist)
+        if any(re.sub(r'\D', '', t) not in known for t in re.findall(r'\d[\d.,]*', desc)):
+            desc = ''
+        return intent, desc
     except Exception as exc:
         if type(exc).__name__ == 'MissingApiKey':
             return None

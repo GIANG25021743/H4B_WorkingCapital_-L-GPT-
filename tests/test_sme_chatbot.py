@@ -225,11 +225,12 @@ class SmeChatbotAiTests(unittest.TestCase):
 
     def test_open_question_uses_ai_with_validated_numbers(self) -> None:
         need = self.snap['cashflow']['nhu_cau_von_btc_vnd']
-        fake = {'tra_loi': f'Doanh nghiệp cần khoảng {need} đồng.'}
+        fake = {'tra_loi': 'Doanh nghiệp cần khoảng {{cashflow_nhu_cau_von_btc_vnd}}.'}
         with mock.patch.dict(os.environ, {'SME_CHATBOT_AI': '1'}), mock.patch.object(sme_chatbot, '_model', return_value=fake):
             res = self.ask('Giải thích giúp mình vì sao dòng vốn của công ty hay căng vào cuối quý')
         self.assertEqual(res['nguon'], 'ai')
-        self.assertIn(str(need), res['tra_loi'])
+        self.assertIn(sme_chatbot.rm_faq.vnd(need), res['tra_loi'])  # số do hệ thống điền, không phải AI viết
+        self.assertNotIn('{{', res['tra_loi'])
         self.assertIn(sme_chatbot.DISCLAIMER, res['tra_loi'])
         self.assertEqual(res['da_luu'], [])
 
@@ -464,6 +465,63 @@ class SmeChatbotAiTests(unittest.TestCase):
         self.assertIn('3.000.000.000', rewrite_prompt)
         self.assertEqual(res['nguon'], 'ai')
         self.assertIn('3.000.000.000', res['tra_loi'])  # AI được nhắc lại số doanh nghiệp tự nêu
+
+    # ---- AI không được tự viết số ----
+    def _ask_text(self, texts: list[str], question: str = 'Giải thích giúp mình vì sao dòng vốn của công ty hay căng vào cuối quý'):
+        """Mô hình giả trả lần lượt các câu trong `texts` cho lượt trả lời; lượt chọn ý định luôn là 'mo'."""
+        answers = iter(texts)
+        prompts: list[str] = []
+
+        def fake(prompt: str) -> dict:
+            if prompt.startswith('Bạn phân loại'):
+                return {'y_dinh': 'mo', 'mo_ta': ''}
+            prompts.append(prompt)
+            return {'tra_loi': next(answers)}
+
+        with mock.patch.dict(os.environ, {'SME_CHATBOT_AI': '1'}), mock.patch.object(sme_chatbot, '_model', side_effect=fake):
+            res = self.ask(question)
+        return res, prompts
+
+    def test_ai_formula_is_computed_by_system_not_ai(self) -> None:
+        r1, r2 = self.snap['ranking'][0], self.snap['ranking'][1]
+        diff = int(r2['chi_phi_uoc_tinh_vnd']) - int(r1['chi_phi_uoc_tinh_vnd'])
+        text = 'Gói thứ hai chênh {{ranking_2_chi_phi_uoc_tinh_vnd - ranking_1_chi_phi_uoc_tinh_vnd}} và phủ {{ranking_2_ty_le_dap_ung | pct}}.'
+        res, _ = self._ask_text([text])
+        self.assertEqual(res['nguon'], 'ai')
+        self.assertIn(sme_chatbot.rm_faq.vnd(diff), res['tra_loi'])
+        self.assertIn(f"{float(r2['ty_le_dap_ung']) * 100:.0f}%", res['tra_loi'])
+
+    def test_ai_small_invented_numbers_are_rejected(self) -> None:
+        for bad in ('Đáy dòng tiền rơi vào tuần 9.', 'Lãi suất khoảng 8,5% một năm.', 'Bạn nên vay trong 45 ngày.', 'Khoảng bốn tỷ đồng là đủ.'):
+            res, prompts = self._ask_text([bad, bad])
+            self.assertEqual(res['nguon'], 'he_thong', bad)  # hai lần đều bị từ chối: chatbot không đưa câu có số bịa
+            self.assertNotIn(bad, res['tra_loi'])
+            self.assertEqual(len(prompts), 2)
+
+    def test_ai_gets_feedback_and_can_fix_the_answer(self) -> None:
+        res, prompts = self._ask_text(['Đáy rơi vào tuần 9.', 'Đáy rơi vào tuần {{cashflow_tuan_so_du_thap_nhat}}.'])
+        self.assertEqual(res['nguon'], 'ai')
+        self.assertIn(f"tuần {self.snap['cashflow']['tuan_so_du_thap_nhat']}", res['tra_loi'])
+        self.assertIn('LẦN TRƯỚC BỊ TỪ CHỐI', prompts[1])
+
+    def test_ai_unknown_slot_or_unsafe_formula_is_rejected(self) -> None:
+        for bad in ('Cần {{khong_ton_tai}}.', 'Cần {{cashflow_nhu_cau_von_btc_vnd * 2}}.', 'Cần {{__import__("os").getcwd()}}.'):
+            res, _ = self._ask_text([bad, bad])
+            self.assertEqual(res['nguon'], 'he_thong', bad)
+
+    def test_ai_may_repeat_numbers_the_user_said(self) -> None:
+        res, _ = self._ask_text(['Với khoản 2 tỷ bạn nói, mình chưa tính được dòng tiền sau vay.'], 'Nếu mình gom đủ 2 tỷ thì ổn chứ, giải thích giúp mình')
+        self.assertEqual(res['nguon'], 'ai')
+
+    def test_intent_description_with_invented_digits_is_dropped(self) -> None:
+        with mock.patch.dict(os.environ, {'SME_CHATBOT_AI': '1'}), mock.patch.object(
+            sme_chatbot, '_model', return_value={'y_dinh': 'mo', 'mo_ta': 'Bạn hỏi về khoản vay 45 ngày'}
+        ):
+            self.assertEqual(sme_chatbot.route_intent('Giải thích giúp mình dòng vốn'), ('mo', ''))
+        with mock.patch.dict(os.environ, {'SME_CHATBOT_AI': '1'}), mock.patch.object(
+            sme_chatbot, '_model', return_value={'y_dinh': 'mo', 'mo_ta': 'Bạn hỏi về khoản vay 45 ngày'}
+        ):
+            self.assertEqual(sme_chatbot.route_intent('Vay 45 ngày thì sao'), ('mo', 'Bạn hỏi về khoản vay 45 ngày'))
 
     def test_suspect_detection(self) -> None:
         sus = sme_chatbot.is_suspect
