@@ -2,10 +2,11 @@
 import argparse, json, sys
 from engine import *
 from decimal import ROUND_HALF_UP
+from risk_appetite import compute_weights
 
 GROUP={'han_muc_san_co':'su_dung_han_muc_san_co','thau_chi':'thau_chi','vay_von_luu_dong':'vay_von_luu_dong','bao_thanh_toan':'bao_thanh_toan','tai_tro_don_hang':'tai_tro_don_hang','tai_tro_chuoi':'tai_tro_chuoi_cung_ung','xuat_khau':'chiet_khau_chung_tu_xuat_khau','nong_nghiep':'vay_thoi_vu_nong_nghiep','tmdt':'ung_von_san_tmdt','fintech':'vay_nong_fintech'}
 
-def evaluate(c,p,s=None,w=None,ar=None,orders=None,db_path=DEFAULT_DB_PATH):
+def evaluate(c,p,s=None,w=None,ar=None,orders=None,db_path=DEFAULT_DB_PATH,delta_risk=0):
     """Compute baseline indicative limit, cost, and score for 1 SME (dict or sme_id) and 1 product (dict or ma_san_pham)."""
     if isinstance(c,str) or any(x is None for x in (s,w,ar,orders)):
         sid=c if isinstance(c,str) else c['sme_id']
@@ -49,20 +50,22 @@ def evaluate(c,p,s=None,w=None,ar=None,orders=None,db_path=DEFAULT_DB_PATH):
     left=(critical-now).days
     if s['tuan_am_dau_tien']==1: left=min(left,4)
     urgent=left<=4 and not n(c,'so_ngay_co_the_tu_xoay'); timely=lead<=left+n(c,'so_ngay_co_the_tu_xoay'); cost_score=max(0,min(1,(.1-cost/amount)/.1)) if amount else 0; tenor_score=min(1,maxdays/days)
-    weights=(.30,.16,.40,.14) if urgent else (.34,.36,.16,.14)
+    alloc=compute_weights(urgent,delta_risk); weights=alloc['weights_tuple']
     score=100*sum(a*b for a,b in zip(weights,(coverage,cost_score,1 if timely else .15,tenor_score)))-(25 if days>1.25*maxdays else 0)
     rejected=[]
     if not need: rejected.append('khong_can_von')
     if amount<50_000_000: rejected.append('duoi_50_trieu')
     if days>1.5*maxdays: rejected.append('vuot_1_5_ky_han')
     if not repayment or repayment<disb: rejected.append('chua_xac_dinh_ngay_tra_no')
-    return dict(case_id=c['case_id'],ma_san_pham=pid,nha_cung_cap=p['nha_cung_cap'],nhom=p['nhom'],nguon_tai_san=src,gia_tri_nguon_vnd=val if val is not None else '',nhu_cau_vnd=need,so_tien_tai_tro_vnd=amount,ty_le_dap_ung=round(coverage,6),lai_suat_nam=str(rate),phi_pct=p['phi_khoan_vay_pct'],co_so_lai_suat=p['co_so_lai_suat'],chi_phi_uoc_tinh_vnd=cost,so_ngay_su_dung_von=days,ky_han_toi_da_ngay=maxdays,ngay_giai_ngan_gia_dinh=str(disb),ngay_chi_dung_de_tinh=str(critical),kip_tien_do=int(timely),nguon_tra_no_tham_chieu=ref,loai_nguon_tra_no=source_kind,ngay_tra_no_tham_chieu=str(repayment or ''),ghi_chu=note,diem=round(max(0,score),4),dat_danh_gia_so_bo=int(not rejected),ly_do_loai_danh_gia='|'.join(rejected),can_rm_xac_minh=1)
+    return dict(case_id=c['case_id'],ma_san_pham=pid,nha_cung_cap=p['nha_cung_cap'],nhom=p['nhom'],nguon_tai_san=src,gia_tri_nguon_vnd=val if val is not None else '',nhu_cau_vnd=need,so_tien_tai_tro_vnd=amount,ty_le_dap_ung=round(coverage,6),lai_suat_nam=str(rate),phi_pct=p['phi_khoan_vay_pct'],co_so_lai_suat=p['co_so_lai_suat'],chi_phi_uoc_tinh_vnd=cost,so_ngay_su_dung_von=days,ky_han_toi_da_ngay=maxdays,ngay_giai_ngan_gia_dinh=str(disb),ngay_chi_dung_de_tinh=str(critical),kip_tien_do=int(timely),nguon_tra_no_tham_chieu=ref,loai_nguon_tra_no=source_kind,ngay_tra_no_tham_chieu=str(repayment or ''),ghi_chu=note,diem=round(max(0,score),4),delta_risk=alloc['delta_risk'],delta_risk_effective=alloc['delta_risk_effective'],dat_danh_gia_so_bo=int(not rejected),ly_do_loai_danh_gia='|'.join(rejected),can_rm_xac_minh=1)
 
-def evaluate_sme_baseline(sme_id, db_path=DEFAULT_DB_PATH):
+def evaluate_sme_baseline(sme_id, db_path=DEFAULT_DB_PATH, delta_risk=0):
     """Fetch 1 SME by sme_id from SQLite and compute baseline evaluation for all Appendix-A-eligible products."""
     inp=get_sme_bundle(sme_id,db_path=db_path)['engine_inputs']
     c=inp['case']; s,w=forecast(c,inp['weekly'])
-    results=[evaluate(c,p,s,w,inp['accounts_receivable'],inp['sales_orders']) for p in inp['products'] if not eligibility(c,p)]
+    if not s['nhu_cau_von_btc_vnd']:
+        return []
+    results=[evaluate(c,p,s,w,inp['accounts_receivable'],inp['sales_orders'],delta_risk=delta_risk) for p in inp['products'] if not eligibility(c,p)]
     results.sort(key=lambda x:(-x['diem'],x['chi_phi_uoc_tinh_vnd'],x['ngay_giai_ngan_gia_dinh'],x['ma_san_pham']))
     return results
 
@@ -72,6 +75,7 @@ if __name__=='__main__':
     parser.add_argument('sme_id',help='Mã doanh nghiệp (sme_id) trong kho lưu trữ SQLite.')
     parser.add_argument('--product',help='Mã sản phẩm cụ thể (nếu bỏ trống sẽ chấm tất cả sản phẩm đạt Phụ lục A).')
     parser.add_argument('--db',default=str(DEFAULT_DB_PATH),help='Đường dẫn file SQLite DB.')
+    parser.add_argument('--delta-risk',type=int,default=0,help='Độ dịch chuyển khẩu vị rủi ro Δ ∈ [-12, +12].')
     args=parser.parse_args()
-    out=evaluate(args.sme_id,args.product,db_path=args.db) if args.product else evaluate_sme_baseline(args.sme_id,db_path=args.db)
+    out=evaluate(args.sme_id,args.product,db_path=args.db,delta_risk=args.delta_risk) if args.product else evaluate_sme_baseline(args.sme_id,db_path=args.db,delta_risk=args.delta_risk)
     print(json.dumps(out,ensure_ascii=False,indent=2))

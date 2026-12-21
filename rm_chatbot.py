@@ -25,7 +25,7 @@ MAX_MODULES = 2
 MAX_HISTORY = 6
 
 KEYWORDS = {
-    'rm-ranking': r'xếp hạng|hạng|điểm|so sánh|gói nào|top ?3|mức phủ|phủ',
+    'rm-ranking': r'xếp hạng|hạng|điểm|so sánh|gói nào|top ?3|mức phủ|phủ|trọng số|khẩu vị|delta',
     'rm-eligibility': r'\br(0[1-9]|10)\b|loại|điều kiện|không đạt|chặn|blocker|an toàn',
     'rm-cashflow': r'dòng tiền|nhu cầu vốn|đáy|nguồn trả nợ|stress|chi phí vay|lãi|tuần|thiếu hụt|thiếu vốn',
     'rm-profile': r'hồ sơ|giấy tờ|chứng từ|\bcic\b|tín dụng|tài sản|dư nợ|checklist',
@@ -41,7 +41,8 @@ WHATIF_COND_RE = re.compile(
     r'\bnếu\b[^?\n]{0,90}\b('
     r'tăng|giảm|thêm|bớt|đổi|thay đổi|xuống|lên|đạt|có thêm|bổ sung|'
     r'không còn|hết nợ quá hạn|xóa nợ quá hạn|chuyển sang|đưa về|bằng\s+\d|'
-    r'cic\s*(?:nhóm|về|là)?\s*[1-5]|tuần\s*\d{1,2}'
+    r'cic\s*(?:nhóm|về|là)?\s*[1-5]|tuần\s*\d{1,2}|'
+    r'khẩu vị|trọng số|delta|ưu tiên'
     r')',
     re.I,
 )
@@ -53,6 +54,7 @@ CÁC KHÓA HỢP LỆ TRONG "overrides" (chỉ điền khóa được yêu cầu
 - Hồ sơ: "so_nam_hoat_dong" (float), "so_thang_hoat_dong" (int), "co_hoa_don_dien_tu" (0|1)
 - Tài chính: "pham_vi_tu_van" ("thi_truong"|"chi_vpbank"), "doanh_thu_12_thang_vnd" (int), "loi_nhuan_gop_pct" (float), "chi_phi_van_hanh_tren_doanh_thu" (float), "chi_phi_van_hanh_thang_vnd" (int), "tien_kha_dung_vnd" (int), "so_ngay_co_the_tu_xoay" (int), "ngay_chi_trong_yeu" ("YYYY-MM-DD")
 - Tín dụng & TSBĐ: "nhom_no_cic" (1..5), "no_qua_han" (0|1), "ngan_hang_chinh" (str), "du_no_hien_huu_vnd" (int), "han_muc_tong_vnd" (int), "han_muc_chua_dung_vnd" (int), "lai_suat_han_muc_hien_huu" (float), "loai_tsbd" ("khong"|"bat_dong_san"|"may_moc"|"so_tiet_kiem"|"hang_ton"|"dat_nong_nghiep"|"kho_nong_san"), "gia_tri_tsbd_vnd" (int), "cong_no_xac_nhan_vnd" (int), "doanh_thu_san_cho_ve_vnd" (int), "chi_phi_don_hang_vnd" (int), "chung_tu_xuat_vnd" (int), "co_chuong_trinh_chuoi" (0|1), "co_bo_chung_tu_xuat" (0|1)
+- Khẩu vị rủi ro: "delta_risk" (int từ -12 đến 12; ví dụ -12 khi ưu tiên giảm chi phí/lãi thấp, 0 cân bằng, 12 khi ưu tiên giải ngân nhanh/đúng hạn)
 - Điều chỉnh dòng tiền 26 tuần: "weekly_adjustments": {
     "thu_pct_change": float (ví dụ -0.10 nếu thu giảm 10%, 0.15 nếu thu tăng 15%),
     "chi_pct_change": float (ví dụ 0.05 nếu chi tăng 5%),
@@ -163,6 +165,7 @@ def extract_whatif_overrides(
     current = _strip_identifiers({
         'sme_summary': snapshot.get('sme_summary') or {},
         'ho_so_tin_dung': snapshot.get('ho_so_tin_dung') or {},
+        'risk_appetite': snapshot.get('risk_appetite') or {},
         'nhu_cau_von_vnd': snapshot.get('nhu_cau_von_vnd'),
         'muc_an_toan_vnd': snapshot.get('muc_an_toan_vnd'),
     })

@@ -25,6 +25,7 @@ def analyze_sme(
     include_simulations: bool = False,
     include_weekly_detail: bool = True,
     save_run: bool = False,
+    delta_risk: int = 0,
 ) -> dict[str, Any]:
     """Retrieve stored records of sme_id from SQLite and run evaluation + completeness diagnostics."""
     ready_db = ensure_ready_db(db_path=db_path, data_dir=data_dir, auto_seed=auto_seed)
@@ -35,6 +36,7 @@ def analyze_sme(
         include_simulations=include_simulations,
         include_weekly_detail=include_weekly_detail,
         save_run=save_run,
+        delta_risk=delta_risk,
     )
 
 
@@ -77,6 +79,12 @@ def _cli() -> None:
         help='Không tự động nạp dữ liệu mẫu từ thư mục data/ nếu DB đang trống.',
     )
     parser.add_argument(
+        '--delta-risk',
+        type=int,
+        default=0,
+        help='Độ dịch chuyển khẩu vị rủi ro Δ ∈ [-12, +12].',
+    )
+    parser.add_argument(
         '--out',
         help='Đường dẫn file JSON để ghi kết quả đầu ra.',
     )
@@ -90,6 +98,7 @@ def _cli() -> None:
             include_simulations=args.include_simulations,
             include_weekly_detail=not args.summary_only,
             save_run=args.save_run,
+            delta_risk=args.delta_risk,
         )
     except KeyError as exc:
         print(

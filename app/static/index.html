@@ -416,12 +416,12 @@
           </div>
         </div>
 
-        <!-- TAB 5: CÔNG NỢ PHẢI THU & ĐƠN HÀNG -->
+        <!-- TAB 5: CÔNG NỢ PHẢI THU, PHẢI TRẢ & ĐƠN HÀNG -->
         <div id="tab-ar-orders" class="tab-panel hidden">
           <div class="panel-header">
             <div>
-              <h3>5. Công nợ phải thu & Đơn hàng bán (<code>accounts_receivable</code>, <code>sales_orders</code>)</h3>
-              <p>Chứng minh nguồn thu trả nợ định danh cho bao thanh toán, tài trợ đơn hàng và khoản vay lưu động.</p>
+              <h3>5. Công nợ (Phải thu, Phải trả) & Đơn hàng bán (<code>accounts_receivable</code>, <code>accounts_payable</code>, <code>sales_orders</code>)</h3>
+              <p>Chứng minh nguồn thu trả nợ định danh và theo dõi nghĩa vụ thanh toán nhà cung cấp.</p>
             </div>
           </div>
 
@@ -448,6 +448,33 @@
                   </tr>
                 </thead>
                 <tbody id="ar-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card-form" style="margin-bottom:20px;">
+            <div class="flex-between">
+              <h4>Danh sách Hóa đơn Phải trả Nhà cung cấp (<code>accounts_payable</code>)</h4>
+              <div style="display:flex; gap:8px;">
+                <button type="button" id="btn-add-ap" class="btn btn-outline">+ Thêm khoản phải trả</button>
+                <button type="button" id="btn-save-ap" class="btn btn-primary">Lưu Công nợ phải trả</button>
+              </div>
+            </div>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Mã Bill</th>
+                    <th>Nhà cung cấp</th>
+                    <th>Hạn thanh toán</th>
+                    <th>Giá trị HĐ (VND)</th>
+                    <th>Đã trả (VND)</th>
+                    <th>Còn phải trả (VND)</th>
+                    <th>Trạng thái</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="ap-tbody"></tbody>
               </table>
             </div>
           </div>
@@ -504,6 +531,55 @@
               <p>Hàm <code>analyze_sme(sme_id)</code> đọc trực tiếp dữ liệu đã lưu trong Database của doanh nghiệp để đánh giá.</p>
             </div>
             <button type="button" id="btn-run-analyze" class="btn btn-accent">Chạy Phân tích mới nhất</button>
+          </div>
+
+          <!-- KHẨU VỊ RỦI RO & THIẾT LẬP TRỌNG SỐ -->
+          <div class="card-form ra-card" style="margin-bottom:16px;">
+            <div class="flex-between">
+              <div>
+                <h4 style="margin:0;">Thiết lập Khẩu vị rủi ro &amp; Trọng số chấm điểm (<code>Δ ∈ [−12, +12]</code>)</h4>
+                <span class="subtext">Nhập mong muốn bằng tiếng Việt (bộ phân loại 1-NN TF-IDF 72 mẫu chạy cục bộ) hoặc điều chỉnh thanh trượt trước khi bấm Phân tích.</span>
+              </div>
+              <span id="ra-mode-badge" class="tag tag-pass">Chế độ bình thường</span>
+            </div>
+
+            <div class="ra-grid">
+              <div>
+                <label class="ra-sub-label">Nhánh 1: Nhập ưu tiên hoặc tra cứu nhanh bằng tiếng Việt</label>
+                <div class="ra-chat-bar">
+                  <input type="text" id="ra-chat-input" maxlength="500" placeholder="Ví dụ: Tôi muốn giảm chi phí / Cần tiền về đúng hạn / Thiếu bao nhiêu tiền?" />
+                  <button type="button" id="btn-ra-send" class="btn btn-primary">Áp dụng</button>
+                </div>
+                <div class="chip-row" id="ra-sample-chips">
+                  <button type="button" class="chip" data-ra-msg="Tôi muốn giảm chi phí">Tôi muốn giảm chi phí</button>
+                  <button type="button" class="chip" data-ra-msg="Cần tiền về đúng hạn">Cần tiền về đúng hạn</button>
+                  <button type="button" class="chip" data-ra-msg="Giữ cân bằng không thiên bên nào">Cân bằng</button>
+                  <button type="button" class="chip" data-ra-msg="Thiếu bao nhiêu tiền?">Thiếu bao nhiêu tiền?</button>
+                  <button type="button" class="chip" data-ra-msg="Cho tôi biết công nợ">Tra cứu công nợ</button>
+                </div>
+                <div id="ra-advice-box" class="ra-advice hidden"></div>
+              </div>
+
+              <div>
+                <div class="flex-between">
+                  <label class="ra-sub-label">Nhánh 2: Chọn mức đặt sẵn hoặc kéo thanh trượt</label>
+                  <strong id="ra-delta-display">Δ = 0 (hiệu lực 0)</strong>
+                </div>
+                <div class="chip-row" style="margin-bottom:8px;">
+                  <button type="button" class="chip" data-ra-preset="-12">Ưu tiên chi phí (−12)</button>
+                  <button type="button" class="chip" data-ra-preset="0">Cân bằng (0)</button>
+                  <button type="button" class="chip" data-ra-preset="12">Ưu tiên đúng hạn (+12)</button>
+                </div>
+                <input type="range" id="ra-slider" min="-12" max="12" step="1" value="0" class="ra-slider" />
+                <div class="ra-scale">
+                  <span>−12 (Ưu tiên lãi/phí thấp)</span>
+                  <span>0</span>
+                  <span>+12 (Ưu tiên giải ngân kịp hạn)</span>
+                </div>
+              </div>
+            </div>
+
+            <div id="ra-weights-bars" class="ra-weights-grid"></div>
           </div>
 
           <div id="review-box"></div>
@@ -564,6 +640,7 @@
         <input type="checkbox" id="consent-cic" />
         <span>Tôi đồng ý ủy quyền cho ngân hàng tra cứu thông tin tín dụng của doanh nghiệp tại Trung tâm Thông tin Tín dụng Quốc gia (CIC).</span>
       </label>
+      <div id="consent-ra-summary" class="notice-info" style="margin:8px 0 0;"></div>
       <div class="modal-actions">
         <button type="button" id="consent-cancel" class="btn btn-outline">Hủy</button>
         <button type="button" id="consent-confirm" class="btn btn-accent" disabled>Đồng ý &amp; Phân tích</button>

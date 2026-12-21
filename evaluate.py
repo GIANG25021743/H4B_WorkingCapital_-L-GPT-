@@ -20,6 +20,7 @@ from engine import (
     in_scope,
     validate_case,
 )
+from risk_appetite import compute_weights, is_urgent_case
 from safety import evaluate_safe
 from storage.db import save_analysis_run
 
@@ -369,8 +370,10 @@ def evaluate_bundle(
     bundle: dict[str, Any],
     include_simulations: bool = False,
     include_weekly_detail: bool = True,
+    delta_risk: int = 0,
 ) -> dict[str, Any]:
     """Evaluate 1 SME's stored DB bundle, gracefully diagnosing incomplete or weak profiles."""
+    preview_appetite = compute_weights(False, delta_risk)
     audit = audit_profile_completeness(bundle)
     inp = bundle['engine_inputs']
     c = inp['case']
@@ -392,6 +395,7 @@ def evaluate_bundle(
             'open_receivables_count': sum(
                 1 for r in tables['accounts_receivable'] if int(r.get('con_lai_vnd') or 0) > 0
             ),
+            'accounts_payable_rows': len(tables.get('accounts_payable') or []),
             'sales_orders_rows': len(tables['sales_orders']),
             'credit_file_items_rows': len(tables['credit_file_items']),
         },
@@ -408,6 +412,7 @@ def evaluate_bundle(
             'case_id': sid,
             'analyzed_at': datetime.now(timezone.utc).isoformat(),
             'analysis_mode': 'INCOMPLETE_PROFILE',
+            'risk_appetite': preview_appetite,
             'profile_audit': audit,
             'sme_records': sme_records_payload,
             'cashflow_forecast': {'summary': None},
@@ -459,6 +464,7 @@ def evaluate_bundle(
             'case_id': sid,
             'analyzed_at': datetime.now(timezone.utc).isoformat(),
             'analysis_mode': 'PRELIMINARY_ELIGIBILITY_ONLY',
+            'risk_appetite': preview_appetite,
             'profile_audit': audit,
             'sme_records': sme_records_payload,
             'cashflow_forecast': {'summary': None},
@@ -500,25 +506,31 @@ def evaluate_bundle(
 
     # Mode 1: Full deterministic V3 evaluation (100% parity with engine + safety gates)
     s, w = forecast(c, weekly_raw)
+    need = s['nhu_cau_von_btc_vnd']
+    urgent = is_urgent_case(c, s)
+    risk_appetite = compute_weights(urgent, delta_risk)
     pd = {p['ma_san_pham']: p for p in products}
     options: list[dict[str, Any]] = []
     simulations: list[dict[str, Any]] = []
 
-    for e in elig_all:
-        if not e['phu_hop']:
-            continue
-        row, base, stress, delay = evaluate_safe(c, pd[e['ma_san_pham']], s, w, ar, orders, docs)
-        options.append(row)
-        if include_simulations:
-            for scenario, series in (
-                ('base', base),
-                ('inflow_minus5_outflow_plus5', stress),
-                ('named_receipts_customer_delay', delay),
-            ):
-                simulations.extend(
-                    dict(case_id=sid, ma_san_pham=row['ma_san_pham'], scenario=scenario, **x)
-                    for x in series
-                )
+    if need > 0:
+        for e in elig_all:
+            if not e['phu_hop']:
+                continue
+            row, base, stress, delay = evaluate_safe(
+                c, pd[e['ma_san_pham']], s, w, ar, orders, docs, delta_risk=delta_risk
+            )
+            options.append(row)
+            if include_simulations:
+                for scenario, series in (
+                    ('base', base),
+                    ('inflow_minus5_outflow_plus5', stress),
+                    ('named_receipts_customer_delay', delay),
+                ):
+                    simulations.extend(
+                        dict(case_id=sid, ma_san_pham=row['ma_san_pham'], scenario=scenario, **x)
+                        for x in series
+                    )
 
     options.sort(
         key=lambda x: (
@@ -531,7 +543,6 @@ def evaluate_bundle(
 
     valid = [x for x in options if x['dat_danh_gia_so_bo']]
     choice = (valid or [None])[0]
-    need = s['nhu_cau_von_btc_vnd']
 
     if not need:
         decision = 'khong_can_von'
@@ -565,7 +576,7 @@ def evaluate_bundle(
         pham_vi=c['pham_vi_tu_van'],
         nhu_cau_von_btc_vnd=need,
         quyet_dinh_so_bo=decision,
-        so_sp_dat_phu_luc_A=len(options),
+        so_sp_dat_phu_luc_A=sum(1 for e in in_scope_elig if e['phu_hop']),
         so_sp_dat_danh_gia=len(valid),
         san_pham_de_xuat=choice['ma_san_pham'] if choice else '',
         so_tien_vnd=choice['so_tien_tai_tro_vnd'] if choice else 0,
@@ -614,6 +625,7 @@ def evaluate_bundle(
         'case_id': bundle['case_id'],
         'analyzed_at': datetime.now(timezone.utc).isoformat(),
         'analysis_mode': 'FULL_EVALUATION',
+        'risk_appetite': risk_appetite,
         'profile_audit': audit,
         'sme_records': sme_records_payload,
         'cashflow_forecast': {
@@ -644,6 +656,7 @@ def run(
     include_simulations: bool = False,
     include_weekly_detail: bool = True,
     save_run: bool = False,
+    delta_risk: int = 0,
 ) -> dict[str, Any]:
     """Fetch 1 SME's stored records from SQLite by sme_id and run working capital evaluation + diagnostics."""
     bundle = get_sme_bundle(sme_id=sme_id, db_path=db_path, auto_seed=auto_seed)
@@ -651,6 +664,7 @@ def run(
         bundle,
         include_simulations=include_simulations,
         include_weekly_detail=include_weekly_detail,
+        delta_risk=delta_risk,
     )
     if save_run:
         result['run_id'] = save_analysis_run(result, db_path=db_path)
@@ -668,6 +682,7 @@ if __name__ == '__main__':
     parser.add_argument('--include-simulations', action='store_true', help='Kèm chi tiết 26 tuần mô phỏng sau vay.')
     parser.add_argument('--summary-only', action='store_true', help='Lược bỏ mảng chi tiết 26 tuần dòng tiền gốc.')
     parser.add_argument('--save-run', action='store_true', help='Lưu kết quả đánh giá vào bảng case_analysis_runs.')
+    parser.add_argument('--delta-risk', type=int, default=0, help='Độ dịch chuyển khẩu vị rủi ro Δ ∈ [-12, +12].')
     parser.add_argument('--out', help='Đường dẫn file JSON để ghi kết quả.')
     args = parser.parse_args()
 
@@ -677,6 +692,7 @@ if __name__ == '__main__':
         include_simulations=args.include_simulations,
         include_weekly_detail=not args.summary_only,
         save_run=args.save_run,
+        delta_risk=args.delta_risk,
     )
     txt = json.dumps(res, ensure_ascii=False, indent=2)
     if args.out:

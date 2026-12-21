@@ -52,8 +52,9 @@ Mảng JSON gồm **26 phần tử** (`tuan` từ `1` đến `26`). Nếu đã l
 ```
 Hệ thống sẽ tự động tính `ngay_bat_dau`, `ngay_ket_thuc`, `cua_so`, `so_du_dau_vnd` và `so_du_cuoi_vnd` khớp chuẩn 7 ngày.
 
-## 5. `--section ar` (Bảng `accounts_receivable`) & `--section orders` (Bảng `sales_orders`)
-- `ar`: Mảng các hóa đơn `{"invoice_id": "...", "ten_khach_hang": "...", "phan_loai_khach": "doanh_nghiep", "ngay_thu_du_kien": "YYYY-MM-DD", "gia_tri_vnd": 1000000000, "con_lai_vnd": 1000000000, "trang_thai": "chua_den_han", "xac_nhan_cong_no": 1, "bo_chung_tu_xuat": 0}`.
+## 5. `--section ar` (`accounts_receivable`), `--section ap` (`accounts_payable`) & `--section orders` (`sales_orders`)
+- `ar`: Mảng các hóa đơn phải thu `{"invoice_id": "...", "ten_khach_hang": "...", "phan_loai_khach": "doanh_nghiep", "ngay_thu_du_kien": "YYYY-MM-DD", "gia_tri_vnd": 1000000000, "con_lai_vnd": 1000000000, "trang_thai": "chua_den_han", "xac_nhan_cong_no": 1, "bo_chung_tu_xuat": 0}`.
+- `ap`: Mảng các hóa đơn phải trả nhà cung cấp `{"bill_id": "...", "ten_nha_cung_cap": "...", "han_thanh_toan": "YYYY-MM-DD", "gia_tri_vnd": 600000000, "da_tra_vnd": 100000000, "con_lai_vnd": 500000000, "trang_thai": "chua_den_han"}`.
 - `orders`: Mảng các đơn hàng `{"order_id": "...", "ten_khach_hang": "...", "ngay_thu_tien_du_kien": "YYYY-MM-DD", "gia_tri_hop_dong_vnd": 2000000000, "chi_phi_thuc_hien_vnd": 1500000000, "da_tam_ung_vnd": 0, "trang_thai": "da_ky_chua_giao", "la_nguon_tai_tro_don_hang": 1}`.
 
 ## 6. `--section docs` (Bảng `credit_file_items`)

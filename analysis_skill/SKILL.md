@@ -32,9 +32,9 @@ Khi người dùng yêu cầu phân tích/đánh giá một doanh nghiệp:
      ```
 2. **Gọi công cụ phân tích tất định theo `sme_id`:**
    ```powershell
-   python analyze_case.py <SME_ID> --summary-only --save-run
+   python analyze_case.py <SME_ID> --summary-only --save-run --delta-risk 0
    ```
-   *(Nếu người dùng cần xem chi tiết bảng dòng tiền mô phỏng sau vay 26 tuần, bỏ `--summary-only` và thêm `--include-simulations`).*
+   *(Nếu doanh nghiệp có chỉ định khẩu vị rủi ro ưu tiên giảm chi phí hoặc ưu tiên kịp tiến độ, có thể phân loại qua `risk_appetite.classify_preference(...)` hoặc truyền `--delta-risk` trong `[-12, +12]`. Nếu cần xem chi tiết bảng dòng tiền mô phỏng sau vay 26 tuần, bỏ `--summary-only` và thêm `--include-simulations`).*
 3. **Đọc `analysis_mode` và `profile_audit` trong JSON trả về để tư vấn đúng cấp độ:**
    - **Trường hợp `INCOMPLETE_PROFILE` (Tài khoản mới / thiếu thông tin cơ bản):**
      - Nêu rõ tỷ lệ hoàn thiện hiện tại (`profile_audit.completeness_pct%`).
@@ -68,7 +68,7 @@ Khi doanh nghiệp muốn bổ sung hoặc chỉnh sửa thông tin hồ sơ nga
 3. **Cập nhật đúng bảng qua `manage_profile.py`:**
    - Lưu payload JSON tạm (hoặc truyền chuỗi JSON) và gọi:
      ```powershell
-     python manage_profile.py update --sme-id <SME_ID> --section <profile|financial|credit|weekly|ar|orders|docs> --data <duong_dan_json_hoac_chuoi_json>
+     python manage_profile.py update --sme-id <SME_ID> --section <profile|financial|credit|weekly|ar|ap|orders|docs> --data <duong_dan_json_hoac_chuoi_json>
      ```
 4. **Phân tích lại ngay sau khi cập nhật:**
    - Gọi lại `python analyze_case.py <SME_ID> --summary-only --save-run` để thông báo mức độ hoàn thiện mới và kết quả đánh giá cập nhật.

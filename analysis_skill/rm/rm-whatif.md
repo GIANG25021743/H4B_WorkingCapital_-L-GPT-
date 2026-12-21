@@ -1,7 +1,7 @@
 ---
 name: rm-whatif
-description: Tính thử giả định (what-if) khi RM muốn thay đổi tạm thời một hoặc nhiều số liệu hồ sơ (TSBĐ, doanh thu, CIC, nợ quá hạn, tiền khả dụng, chi phí vận hành, thu/chi 26 tuần...) bằng engine tất định để so sánh với phương án gốc.
-data_keys: ket_luan_an_toan, nhu_cau_von_vnd, muc_an_toan_vnd, cashflow, ranking, ho_so_tin_dung, rejected_eligibility
+description: Tính thử giả định (what-if) khi RM muốn thay đổi tạm thời một hoặc nhiều số liệu hồ sơ (TSBĐ, doanh thu, CIC, nợ quá hạn, tiền khả dụng, chi phí vận hành, thu/chi 26 tuần, khẩu vị rủi ro Δ...) bằng engine tất định để so sánh với phương án gốc.
+data_keys: ket_luan_an_toan, nhu_cau_von_vnd, muc_an_toan_vnd, cashflow, ranking, ho_so_tin_dung, rejected_eligibility, risk_appetite
 ---
 # Tính thử giả định (What-If) cho RM
 

@@ -13,6 +13,7 @@ from typing import Any
 
 from analyze_case import analyze_sme
 from baseline_evaluate import GROUP
+from risk_appetite import compute_weights
 from storage.db import DEFAULT_DB_PATH
 
 FULL_COVER = 0.70
@@ -38,17 +39,21 @@ def _tier(coverage: float) -> str:
     return 'C_phu_duoi_45'
 
 
-def recompute_score(e: dict[str, Any]) -> list[float]:
-    """Điểm theo công thức trong tài liệu, cho cả 2 bộ trọng số (bình thường / khẩn cấp)."""
+def recompute_score(e: dict[str, Any], delta_risk: int = 0) -> list[float]:
+    """Điểm theo công thức trong tài liệu, cho cả 2 chế độ (bình thường / khẩn cấp) tại mức delta_risk."""
     amount = e['so_tien_tai_tro_vnd']
     days, maxdays = e['so_ngay_su_dung_von'], e['ky_han_toi_da_ngay']
     cost_score = max(0, min(1, (0.10 - e['chi_phi_uoc_tinh_vnd'] / amount) / 0.10)) if amount else 0
     tenor_score = min(1, maxdays / days)
     parts = (e['ty_le_dap_ung'], cost_score, 1 if e['kip_tien_do'] else 0.15, tenor_score)
     penalty = 25 if days > 1.25 * maxdays else 0
+    weight_sets = (
+        compute_weights(False, delta_risk)['weights_tuple'],
+        compute_weights(True, delta_risk)['weights_tuple'],
+    )
     return [
         round(max(0, 100 * sum(w * x for w, x in zip(weights, parts)) - penalty), 4)
-        for weights in ((0.34, 0.36, 0.16, 0.14), (0.30, 0.16, 0.40, 0.14))
+        for weights in weight_sets
     ]
 
 
@@ -86,10 +91,12 @@ def system_warnings(ranking: list[dict[str, Any]], structural_deficit: bool) -> 
 def build_ranking_from_result(r: dict[str, Any]) -> dict[str, Any]:
     """Xây dựng bảng xếp hạng từ kết quả evaluate_bundle / analyze_sme (thuần bộ nhớ, không ghi DB)."""
     sme_id = r['sme_id']
+    ra = r.get('risk_appetite') or compute_weights(False, 0)
     if r['analysis_mode'] != 'FULL_EVALUATION':
         return {
             'sme_id': sme_id,
             'analysis_mode': r['analysis_mode'],
+            'risk_appetite': ra,
             'ket_luan_an_toan': 'ho_so_chua_du',
             'canh_bao_he_thong': system_warnings([], False),
             'quyet_dinh_theo_luat': r['recommendation_draft']['quyet_dinh_so_bo'],
@@ -149,6 +156,7 @@ def build_ranking_from_result(r: dict[str, Any]) -> dict[str, Any]:
     return {
         'sme_id': sme_id,
         'analysis_mode': r['analysis_mode'],
+        'risk_appetite': ra,
         'ket_luan_an_toan': safety_verdict,
         'canh_bao_he_thong': system_warnings(ranking, bool(summary['thieu_hut_co_cau'])),
         'quyet_dinh_engine': r['recommendation_draft']['quyet_dinh_so_bo'],
@@ -178,18 +186,38 @@ def build_ranking_from_result(r: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def build_ranking(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH, auto_seed: bool = True) -> dict[str, Any]:
-    r = analyze_sme(sme_id, db_path=db_path, auto_seed=auto_seed, include_weekly_detail=False)
+def build_ranking(
+    sme_id: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    auto_seed: bool = True,
+    delta_risk: int = 0,
+) -> dict[str, Any]:
+    r = analyze_sme(
+        sme_id,
+        db_path=db_path,
+        auto_seed=auto_seed,
+        include_weekly_detail=False,
+        delta_risk=delta_risk,
+    )
     return build_ranking_from_result(r)
 
 
 def check_ranking(data: dict[str, Any]) -> list[str]:
     """Trả về danh sách lỗi lệch luật; rỗng nghĩa là nhất quán."""
     errs: list[str] = []
+    ra = data.get('risk_appetite') or {}
+    delta_risk = ra.get('delta_risk', 0)
+    try:
+        expected_ra = compute_weights(bool(ra.get('urgent', False)), delta_risk)
+        if ra.get('weights_pp') and ra['weights_pp'] != expected_ra['weights_pp']:
+            errs.append(f"Trọng số {ra['weights_pp']} lệch quy tắc sàn {expected_ra['weights_pp']}")
+    except ValueError as exc:
+        errs.append(str(exc))
+        delta_risk = 0
     rk = data['ranking']
     for x in rk:
-        if not any(abs(x['diem'] - s) < 0.001 for s in recompute_score(x)):
-            errs.append(f"{x['ma_san_pham']}: điểm {x['diem']} lệch công thức {recompute_score(x)}")
+        if not any(abs(x['diem'] - s) < 0.001 for s in recompute_score(x, delta_risk=delta_risk)):
+            errs.append(f"{x['ma_san_pham']}: điểm {x['diem']} lệch công thức {recompute_score(x, delta_risk=delta_risk)}")
         if x['so_tien_tai_tro_vnd'] < 50_000_000:
             errs.append(f"{x['ma_san_pham']}: số tiền dưới 50 triệu vẫn được xếp hạng")
         if x['so_ngay_su_dung_von'] > 1.5 * x['ky_han_toi_da_ngay']:

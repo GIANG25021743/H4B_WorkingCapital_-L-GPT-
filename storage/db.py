@@ -77,6 +77,12 @@ AR_COLS = (
     'ngoai_te', 'bo_chung_tu_xuat', 'gia_tri_ngoai_te', 'ty_gia_quy_doi',
 )
 
+AP_COLS = (
+    'bill_id', 'sme_id', 'supplier_id', 'ten_nha_cung_cap',
+    'ngay_hoa_don', 'han_thanh_toan', 'gia_tri_vnd',
+    'da_tra_vnd', 'con_lai_vnd', 'trang_thai',
+)
+
 ORDER_COLS = (
     'order_id', 'sme_id', 'ten_khach_hang', 'phan_loai_khach', 'ngay_ky',
     'ngay_giao_du_kien', 'ngay_thu_tien_du_kien', 'gia_tri_hop_dong_vnd',
@@ -109,7 +115,7 @@ NULLABLE_SECTION_INT_COLS = {
 
 NON_NULL_INT_COLS = {
     'tuan', 'so_du_dau_vnd', 'thu_ky_vong_vnd', 'chi_ky_vong_vnd', 'so_du_cuoi_vnd',
-    'gia_tri_vnd', 'da_thu_vnd', 'con_lai_vnd', 'xac_nhan_cong_no', 'bo_chung_tu_xuat',
+    'gia_tri_vnd', 'da_thu_vnd', 'da_tra_vnd', 'con_lai_vnd', 'xac_nhan_cong_no', 'bo_chung_tu_xuat',
     'gia_tri_hop_dong_vnd', 'chi_phi_thuc_hien_vnd', 'da_tam_ung_vnd',
     'la_nguon_tai_tro_don_hang', 'so_ngay_giai_ngan', 'ky_han_toi_da_ngay',
     'han_muc_toi_da_vnd', 'cic_toi_da', 'so_nam_hoat_dong_toi_thieu',
@@ -254,6 +260,7 @@ def seed_from_csv(
                     'case_analysis_runs',
                     'credit_file_items',
                     'sales_orders',
+                    'accounts_payable',
                     'accounts_receivable',
                     'weekly_cashflow_forecasts',
                     'sme_credit_collateral',
@@ -270,6 +277,8 @@ def seed_from_csv(
     products = _read_csv(d / 'financing_products.csv')
     weekly = _read_csv(d / 'weekly_cashflow_forecast.csv')
     ar = _read_csv(d / 'accounts_receivable.csv')
+    ap_path = d / 'accounts_payable.csv'
+    ap = _read_csv(ap_path) if ap_path.exists() else []
     orders = _read_csv(d / 'sales_orders.csv')
     docs = _read_csv(d / 'credit_file_items.csv')
     now = _now_iso()
@@ -300,6 +309,11 @@ def seed_from_csv(
                 _insert_sql('accounts_receivable', AR_COLS),
                 [_coerce_tuple(r, AR_COLS) for r in ar],
             )
+            if ap:
+                conn.executemany(
+                    _insert_sql('accounts_payable', AP_COLS),
+                    [_coerce_tuple(r, AP_COLS) for r in ap],
+                )
             conn.executemany(
                 _insert_sql('sales_orders', ORDER_COLS),
                 [_coerce_tuple(r, ORDER_COLS) for r in orders],
@@ -335,6 +349,7 @@ def get_table_counts(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, int]:
         'sme_credit_collateral',
         'weekly_cashflow_forecasts',
         'accounts_receivable',
+        'accounts_payable',
         'sales_orders',
         'credit_file_items',
         'financing_products',
@@ -370,11 +385,25 @@ def ensure_ready_db(
     with connect(path) as conn:
         prod_count = conn.execute('SELECT COUNT(*) FROM financing_products').fetchone()[0]
         sme_count = conn.execute('SELECT COUNT(*) FROM sme_profiles').fetchone()[0]
+        ap_count = conn.execute('SELECT COUNT(*) FROM accounts_payable').fetchone()[0]
     if prod_count == 0 and Path(data_dir).exists():
         if auto_seed and sme_count == 0:
             seed_from_csv(path, data_dir=data_dir, reset=True)
         else:
             seed_products_only(path, data_dir=data_dir)
+    elif auto_seed and sme_count >= 1350 and ap_count == 0:
+        ap_csv = Path(data_dir) / 'accounts_payable.csv'
+        if ap_csv.exists():
+            ap_rows = _read_csv(ap_csv)
+            with connect(path) as conn:
+                existing_smes = {r['sme_id'] for r in conn.execute('SELECT sme_id FROM sme_profiles').fetchall()}
+                valid_ap = [r for r in ap_rows if r.get('sme_id') in existing_smes]
+                if valid_ap:
+                    with conn:
+                        conn.executemany(
+                            _insert_sql('accounts_payable', AP_COLS),
+                            [_coerce_tuple(r, AP_COLS) for r in valid_ap],
+                        )
     return path
 
 
@@ -986,6 +1015,39 @@ def update_accounts_receivable_section(
         return [dict(r) for r in saved]
 
 
+def update_accounts_payable_section(
+    sme_id: str,
+    rows: list[dict[str, Any]],
+    replace: bool = True,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Replace or upsert accounts payable bills for an SME."""
+    sid = str(sme_id).strip()
+    prepared = []
+    for idx, r in enumerate(rows, start=1):
+        item = dict(r)
+        item['sme_id'] = sid
+        if not item.get('bill_id'):
+            item['bill_id'] = f'AP-{sid}-{idx:04d}'
+        prepared.append(item)
+
+    with connect(db_path) as conn:
+        if not conn.execute('SELECT 1 FROM sme_profiles WHERE sme_id = ?', (sid,)).fetchone():
+            raise KeyError(f'Không tìm thấy doanh nghiệp "{sid}".')
+        with conn:
+            if replace:
+                conn.execute('DELETE FROM accounts_payable WHERE sme_id = ?', (sid,))
+            if prepared:
+                conn.executemany(
+                    _insert_sql('accounts_payable', AP_COLS),
+                    [_coerce_tuple(r, AP_COLS) for r in prepared],
+                )
+        saved = conn.execute(
+            'SELECT * FROM accounts_payable WHERE sme_id = ? ORDER BY bill_id ASC', (sid,)
+        ).fetchall()
+        return [dict(r) for r in saved]
+
+
 def update_sales_orders_section(
     sme_id: str,
     rows: list[dict[str, Any]],
@@ -1081,10 +1143,11 @@ def upsert_sme_bundle(
 
     weekly = payload.get('weekly_cashflow') or payload.get('weekly_cashflow_forecasts') or []
     ar = payload.get('accounts_receivable') or []
+    ap = payload.get('accounts_payable') or []
     orders = payload.get('sales_orders') or []
     docs = payload.get('credit_file_items') or []
 
-    for child_list in (weekly, ar, orders, docs):
+    for child_list in (weekly, ar, ap, orders, docs):
         for item in child_list:
             item.setdefault('sme_id', sme_id)
 
@@ -1107,6 +1170,7 @@ def upsert_sme_bundle(
 
             conn.execute('DELETE FROM weekly_cashflow_forecasts WHERE sme_id = ?', (sme_id,))
             conn.execute('DELETE FROM accounts_receivable WHERE sme_id = ?', (sme_id,))
+            conn.execute('DELETE FROM accounts_payable WHERE sme_id = ?', (sme_id,))
             conn.execute('DELETE FROM sales_orders WHERE sme_id = ?', (sme_id,))
             conn.execute('DELETE FROM credit_file_items WHERE sme_id = ?', (sme_id,))
 
@@ -1119,6 +1183,11 @@ def upsert_sme_bundle(
                 conn.executemany(
                     _insert_sql('accounts_receivable', AR_COLS),
                     [_coerce_tuple(r, AR_COLS) for r in ar],
+                )
+            if ap:
+                conn.executemany(
+                    _insert_sql('accounts_payable', AP_COLS),
+                    [_coerce_tuple(r, AP_COLS) for r in ap],
                 )
             if orders:
                 conn.executemany(
@@ -1169,6 +1238,10 @@ def load_sme_bundle(
             'SELECT * FROM accounts_receivable WHERE sme_id = ? ORDER BY invoice_id ASC',
             (actual_sme_id,),
         ).fetchall()
+        ap_rows = conn.execute(
+            'SELECT * FROM accounts_payable WHERE sme_id = ? ORDER BY bill_id ASC',
+            (actual_sme_id,),
+        ).fetchall()
         order_rows = conn.execute(
             'SELECT * FROM sales_orders WHERE sme_id = ? ORDER BY order_id ASC',
             (actual_sme_id,),
@@ -1207,6 +1280,7 @@ def load_sme_bundle(
             'credit_collateral': credit_dict,
             'weekly_cashflow_forecasts': [dict(r) for r in weekly_rows],
             'accounts_receivable': [dict(r) for r in ar_rows],
+            'accounts_payable': [dict(r) for r in ap_rows],
             'sales_orders': [dict(r) for r in order_rows],
             'credit_file_items': [dict(r) for r in doc_rows],
         },
@@ -1215,6 +1289,7 @@ def load_sme_bundle(
             'case': _to_engine_dict(merged_case),
             'weekly': [_to_engine_dict(r) for r in weekly_rows],
             'accounts_receivable': [_to_engine_dict(r) for r in ar_rows],
+            'accounts_payable': [_to_engine_dict(r) for r in ap_rows],
             'sales_orders': [_to_engine_dict(r) for r in order_rows],
             'credit_file_items': [_to_engine_dict(r) for r in doc_rows],
             'products': [_to_engine_dict(r) for r in product_rows],

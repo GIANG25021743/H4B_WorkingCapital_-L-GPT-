@@ -43,6 +43,7 @@ def main() -> int:
     parser.add_argument('--save-run', action='store_true', help='Lưu kết quả vào bảng case_analysis_runs.')
     parser.add_argument('--summary-only', action='store_true', help='Lược bỏ mảng chi tiết 26 tuần khi in kết quả.')
     parser.add_argument('--include-simulations', action='store_true', help='Giữ lại chi tiết mô phỏng 26 tuần sau vay trong JSON đầu ra.')
+    parser.add_argument('--delta-risk', type=int, default=0, help='Độ dịch chuyển khẩu vị rủi ro Δ ∈ [-12, +12].')
     parser.add_argument('--test', action='store_true', help='Chạy bộ kiểm thử tự động (unit tests).')
     parser.add_argument('--out', help='Đường dẫn file JSON để ghi kết quả.')
     args = parser.parse_args()
@@ -58,6 +59,7 @@ def main() -> int:
             include_simulations=True,
             include_weekly_detail=True,
             save_run=args.save_run,
+            delta_risk=args.delta_risk,
         )
         verified_ok, checks = verify_case(full_result)
         ok = ok and verified_ok

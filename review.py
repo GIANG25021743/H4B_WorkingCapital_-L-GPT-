@@ -14,9 +14,13 @@ CREDIT_KEYS = (
 )
 
 
-def build_review_snapshot(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any] | None:
+def build_review_snapshot(
+    sme_id: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    delta_risk: int = 0,
+) -> dict[str, Any] | None:
     """Trả về None nếu hồ sơ chưa đủ để xếp hạng (không gửi RM)."""
-    data = build_ranking(sme_id, db_path=db_path, auto_seed=False)
+    data = build_ranking(sme_id, db_path=db_path, auto_seed=False, delta_risk=delta_risk)
     if data['ket_luan_an_toan'] == 'ho_so_chua_du':
         return None
     full = data['ranking']

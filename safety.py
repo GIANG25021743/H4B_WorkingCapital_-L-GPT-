@@ -95,7 +95,7 @@ def source_pool(c,p,ar,orders,disb,repay,ref,w):
             selected.append((id,d,v)); capacity[k]-=v; seen.add(id)
     return selected
 
-def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAULT_DB_PATH):
+def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAULT_DB_PATH,delta_risk=0):
     """Run guarded safety gates and 26-week base/stress simulations for 1 SME (dict or sme_id) and 1 product."""
     if isinstance(c,str) or any(x is None for x in (s,w,ar,orders,docs)):
         sid=c if isinstance(c,str) else c['sme_id']
@@ -109,7 +109,7 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
 
     if any(x.get('sme_id')!=c['sme_id'] for x in [*w,*ar,*orders,*docs]) or s['case_id']!=c['case_id']: raise ValueError('Cross-customer evaluation input')
     if eligibility(c,p): raise ValueError('Product not eligible under Appendix A')
-    e=baseline(c,p,s,w,ar,orders); amount=e['so_tien_tai_tro_vnd']; cost=e['chi_phi_uoc_tinh_vnd']; buf=s['muc_an_toan_btc_vnd']; disb=day(e['ngay_giai_ngan_gia_dinh']); rep=e['ngay_tra_no_tham_chieu']; flags=[]; sim=[]; stress=[]; delay=[]; receipts=[]; total=amount+cost
+    e=baseline(c,p,s,w,ar,orders,delta_risk=delta_risk); amount=e['so_tien_tai_tro_vnd']; cost=e['chi_phi_uoc_tinh_vnd']; buf=s['muc_an_toan_btc_vnd']; disb=day(e['ngay_giai_ngan_gia_dinh']); rep=e['ngay_tra_no_tham_chieu']; flags=[]; sim=[]; stress=[]; delay=[]; receipts=[]; total=amount+cost
     if not e['dat_danh_gia_so_bo']: flags.append('BASELINE_REJECTED')
     if not e['kip_tien_do'] or disb>day(e['ngay_chi_dung_de_tinh']): flags.append('LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED')
     if e['so_ngay_su_dung_von']>1.5*e['ky_han_toi_da_ngay']: flags.append('TENOR_EXCEEDED')
@@ -172,7 +172,8 @@ if __name__=='__main__':
     parser.add_argument('ma_san_pham',help='Mã sản phẩm cần kiểm tra an toàn (ví dụ: P-VPB-FACT).')
     parser.add_argument('--db',default=str(DEFAULT_DB_PATH),help='Đường dẫn file SQLite DB.')
     parser.add_argument('--include-simulations',action='store_true',help='Hiển thị chi tiết 26 tuần mô phỏng.')
+    parser.add_argument('--delta-risk',type=int,default=0,help='Độ dịch chuyển khẩu vị rủi ro Δ ∈ [-12, +12].')
     args=parser.parse_args()
-    row,base,stress,delay=evaluate_safe(args.sme_id,args.ma_san_pham,db_path=args.db)
+    row,base,stress,delay=evaluate_safe(args.sme_id,args.ma_san_pham,db_path=args.db,delta_risk=args.delta_risk)
     payload={'evaluation':row,**({'simulations':{'base':base,'inflow_minus5_outflow_plus5':stress,'named_receipts_customer_delay':delay}} if args.include_simulations else {})}
     print(json.dumps(payload,ensure_ascii=False,indent=2))

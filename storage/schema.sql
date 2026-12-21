@@ -126,6 +126,20 @@ CREATE TABLE IF NOT EXISTS accounts_receivable (
     ty_gia_quy_doi TEXT NOT NULL DEFAULT ''
 );
 
+-- 7b. Công nợ phải trả chi tiết (Hóa đơn nhà cung cấp)
+CREATE TABLE IF NOT EXISTS accounts_payable (
+    bill_id TEXT PRIMARY KEY CHECK (length(trim(bill_id)) > 0),
+    sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    supplier_id TEXT NOT NULL DEFAULT '',
+    ten_nha_cung_cap TEXT NOT NULL DEFAULT '',
+    ngay_hoa_don TEXT NOT NULL DEFAULT '',
+    han_thanh_toan TEXT NOT NULL DEFAULT '',
+    gia_tri_vnd INTEGER NOT NULL DEFAULT 0 CHECK (gia_tri_vnd >= 0),
+    da_tra_vnd INTEGER NOT NULL DEFAULT 0 CHECK (da_tra_vnd >= 0),
+    con_lai_vnd INTEGER NOT NULL DEFAULT 0 CHECK (con_lai_vnd >= 0),
+    trang_thai TEXT NOT NULL DEFAULT ''
+);
+
 -- 8. Đơn hàng / Hợp đồng bán đã ký chưa giao
 CREATE TABLE IF NOT EXISTS sales_orders (
     order_id TEXT PRIMARY KEY CHECK (length(trim(order_id)) > 0),
@@ -211,6 +225,7 @@ CREATE TABLE IF NOT EXISTS sme_consents (
 );
 CREATE INDEX IF NOT EXISTS idx_weekly_cf_sme ON weekly_cashflow_forecasts(sme_id);
 CREATE INDEX IF NOT EXISTS idx_ar_sme ON accounts_receivable(sme_id);
+CREATE INDEX IF NOT EXISTS idx_ap_sme ON accounts_payable(sme_id);
 CREATE INDEX IF NOT EXISTS idx_orders_sme ON sales_orders(sme_id);
 CREATE INDEX IF NOT EXISTS idx_docs_sme ON credit_file_items(sme_id);
 CREATE INDEX IF NOT EXISTS idx_runs_sme ON case_analysis_runs(sme_id, analyzed_at);

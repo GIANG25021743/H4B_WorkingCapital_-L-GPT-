@@ -159,16 +159,28 @@ def vi_sao_hang_1(d: dict[str, Any], q: str) -> Result:
 
 def giai_thich_diem(d: dict[str, Any], q: str) -> Result:
     rows = _rows(d)
+    ra = d.get('risk_appetite') or {}
+    w_pp = ra.get('weights_pp') or {}
     text = (
-        '**Điểm (0 đến 100) gồm 4 phần:**\n'
-        '- Mức phủ nhu cầu vốn: 34%\n'
-        '- Điểm chi phí (chi phí càng thấp so với số tiền vay càng cao): 36%\n'
-        '- Kịp tiến độ (giải ngân kịp ngày cần chi): 16%\n'
+        '**Điểm (0 đến 100) gồm 4 phần (mức gốc Cân bằng Δ = 0):**\n'
+        '- Mức phủ nhu cầu vốn: 34% (khẩn cấp: 30%)\n'
+        '- Điểm chi phí (chi phí càng thấp so với số tiền vay càng cao): 36% (khẩn cấp: 16%)\n'
+        '- Kịp tiến độ (giải ngân kịp ngày cần chi): 16% (khẩn cấp: 40%)\n'
         '- Kỳ hạn phù hợp: 14%\n'
-        'Khi ngày phải chi chỉ còn không quá 4 ngày và doanh nghiệp không tự xoay được, trọng số đổi thành 30% / 16% / 40% / 14% (ưu tiên tốc độ).\n'
+        'Doanh nghiệp có thể điều chỉnh khẩu vị rủi ro Δ ∈ [−12, +12] để dịch chuyển trọng số giữa Chi phí và Kịp tiến độ '
+        '(giữ sàn tối thiểu 8% mỗi tiêu chí, riêng Kịp tiến độ khi khẩn cấp giữ sàn 28%).\n'
         'Dùng vốn lâu hơn 1,25 lần kỳ hạn thì bị trừ 25 điểm, vượt 1,5 lần thì loại.\n'
         'Lưu ý: thứ hạng xét nhóm mức phủ trước, điểm chỉ so trong cùng nhóm.'
     )
+    if w_pp:
+        mode_txt = 'khẩn cấp' if ra.get('urgent') else 'bình thường'
+        d_raw = int(ra.get('delta_risk', 0))
+        d_eff = int(ra.get('delta_risk_effective', d_raw))
+        text += (
+            f"\n\n**Bộ trọng số đang áp dụng trên hồ sơ này** (chế độ {mode_txt}, Δ = {d_raw:+d}, hiệu lực {d_eff:+d}): "
+            f"Mức phủ **{w_pp.get('dap_ung')}%** · Chi phí **{w_pp.get('chi_phi')}%** · "
+            f"Kịp tiến độ **{w_pp.get('kip_tien_do')}%** · Kỳ hạn **{w_pp.get('ky_han')}%**."
+        )
     if rows:
         text += '\n\n**Điểm các gói trong danh sách:** ' + '; '.join(f"{r['ma_san_pham']}: {r['diem']}" for r in rows) + '.'
     return _res(text)

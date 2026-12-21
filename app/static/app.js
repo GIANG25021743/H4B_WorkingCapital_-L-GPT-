@@ -8,8 +8,17 @@ const state = {
   bundle: null,
   weeklyRows: [],
   arRows: [],
+  apRows: [],
   orderRows: [],
   docRows: [],
+  deltaRisk: 0,
+  riskAppetite: {
+    delta_risk: 0,
+    delta_risk_effective: 0,
+    urgent: false,
+    weights_pp: { dap_ung: 34, chi_phi: 36, kip_tien_do: 16, ky_han: 14 },
+    floor_hit: false,
+  },
 };
 
 const fmtVnd = (n) => {
@@ -319,6 +328,121 @@ function renderArTable() {
   });
 }
 
+function renderApTable() {
+  const tbody = document.getElementById('ap-tbody');
+  if (!tbody) return;
+  if (!state.apRows.length) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#64748b;padding:14px;">Chưa có hóa đơn phải trả nhà cung cấp nào.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = state.apRows.map((r, idx) => `
+    <tr>
+      <td><input type="text" data-ap-idx="${idx}" data-f="bill_id" value="${esc(r.bill_id || '')}" /></td>
+      <td><input type="text" data-ap-idx="${idx}" data-f="ten_nha_cung_cap" value="${esc(r.ten_nha_cung_cap || '')}" /></td>
+      <td><input type="date" data-ap-idx="${idx}" data-f="han_thanh_toan" value="${esc(r.han_thanh_toan || '')}" /></td>
+      <td><input type="number" min="0" data-ap-idx="${idx}" data-f="gia_tri_vnd" value="${Number(r.gia_tri_vnd || 0)}" /></td>
+      <td><input type="number" min="0" data-ap-idx="${idx}" data-f="da_tra_vnd" value="${Number(r.da_tra_vnd || 0)}" /></td>
+      <td><input type="number" min="0" data-ap-idx="${idx}" data-f="con_lai_vnd" value="${Number(r.con_lai_vnd || 0)}" /></td>
+      <td>
+        <select data-ap-idx="${idx}" data-f="trang_thai">
+          <option value="chua_den_han" ${r.trang_thai !== 'qua_han' && r.trang_thai !== 'da_tra' ? 'selected' : ''}>Chưa đến hạn</option>
+          <option value="qua_han" ${r.trang_thai === 'qua_han' ? 'selected' : ''}>Quá hạn</option>
+          <option value="da_tra" ${r.trang_thai === 'da_tra' ? 'selected' : ''}>Đã trả</option>
+        </select>
+      </td>
+      <td><button type="button" class="btn-danger-sm" data-del-ap="${idx}">Xóa</button></td>
+    </tr>
+  `).join('');
+
+  tbody.querySelectorAll('input, select').forEach((el) => {
+    el.addEventListener('change', () => {
+      state.apRows[Number(el.dataset.apIdx)][el.dataset.f] = el.value;
+    });
+  });
+  tbody.querySelectorAll('[data-del-ap]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.apRows.splice(Number(btn.dataset.delAp), 1);
+      renderApTable();
+    });
+  });
+}
+
+function fmtDelta(n) {
+  const v = Number(n || 0);
+  return v > 0 ? `+${v}` : String(v);
+}
+
+function renderRiskAppetiteWidget(ra, advice = null) {
+  if (ra) {
+    state.riskAppetite = ra;
+    state.deltaRisk = Number(ra.delta_risk || 0);
+  }
+  const cur = state.riskAppetite;
+  const slider = document.getElementById('ra-slider');
+  if (slider) slider.value = String(cur.delta_risk || 0);
+
+  const badge = document.getElementById('ra-mode-badge');
+  if (badge) {
+    badge.className = `tag ${cur.urgent ? 'tag-warn' : 'tag-pass'}`;
+    badge.textContent = cur.urgent ? 'Chế độ khẩn cấp (sàn tiến độ 28%)' : 'Chế độ bình thường (sàn 8%)';
+  }
+  const disp = document.getElementById('ra-delta-display');
+  if (disp) {
+    const floorNote = cur.floor_hit ? ' · chạm sàn an toàn' : '';
+    disp.textContent = `Δ = ${fmtDelta(cur.delta_risk)} (hiệu lực ${fmtDelta(cur.delta_risk_effective)}${floorNote})`;
+  }
+  const bars = document.getElementById('ra-weights-bars');
+  if (bars && cur.weights_pp) {
+    const items = [
+      ['Mức phủ nhu cầu', cur.weights_pp.dap_ung],
+      ['Điểm chi phí', cur.weights_pp.chi_phi],
+      ['Kịp tiến độ', cur.weights_pp.kip_tien_do],
+      ['Kỳ hạn phù hợp', cur.weights_pp.ky_han],
+    ];
+    bars.innerHTML = items.map(([lbl, pct]) => `
+      <div class="ra-w-box">
+        <div class="ra-w-top"><span>${esc(lbl)}</span><strong>${esc(pct)}%</strong></div>
+        <div class="ra-w-track"><div class="ra-w-fill" style="width:${Math.min(100, Number(pct) * 1.8)}%"></div></div>
+      </div>
+    `).join('');
+  }
+  const advBox = document.getElementById('ra-advice-box');
+  if (advBox) {
+    if (advice) {
+      advBox.className = `ra-advice ${advice.clarify ? 'clarify' : ''}`;
+      const meta = advice.delta === null
+        ? 'Tra cứu dữ liệu phiên (giữ nguyên trọng số)'
+        : `Đề xuất Δ = ${fmtDelta(advice.delta)} · Độ tự tin ${(Number(advice.confidence || 0) * 100).toFixed(0)}%`;
+      advBox.innerHTML = `<strong>${esc(advice.message)}</strong><div class="subtext" style="margin-top:3px;">${esc(meta)}</div>`;
+      advBox.classList.remove('hidden');
+    } else if ( advice === false ) {
+      advBox.classList.add('hidden');
+    }
+  }
+}
+
+async function updateRiskAppetite(payload) {
+  try {
+    const body = payload.message !== undefined
+      ? { message: payload.message, current_delta_risk: state.deltaRisk }
+      : { delta_risk: Number(payload.delta_risk || 0), current_delta_risk: state.deltaRisk };
+    const res = await apiFetch('/api/me/risk-appetite', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    renderRiskAppetiteWidget(res.risk_appetite, res.advice);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function riskAppetiteSummaryLine(ra) {
+  if (!ra || !ra.weights_pp) return '';
+  const w = ra.weights_pp;
+  const mode = ra.urgent ? 'Khẩn cấp' : 'Bình thường';
+  return `Khẩu vị rủi ro: Δ = ${fmtDelta(ra.delta_risk)} (hiệu lực ${fmtDelta(ra.delta_risk_effective)}, ${mode}) — Trọng số: Mức phủ ${w.dap_ung}% · Chi phí ${w.chi_phi}% · Kịp tiến độ ${w.kip_tien_do}% · Kỳ hạn ${w.ky_han}%.`;
+}
+
 function renderOrdersTable() {
   const tbody = document.getElementById('orders-tbody');
   if (!state.orderRows.length) {
@@ -389,14 +513,17 @@ async function loadBundle() {
 
   state.weeklyRows = data.tables.weekly_cashflow_forecasts || [];
   state.arRows = (data.tables.accounts_receivable || []).slice(0, 50);
+  state.apRows = (data.tables.accounts_payable || []).slice(0, 50);
   state.orderRows = data.tables.sales_orders || [];
   state.docRows = data.tables.credit_file_items || [];
 
   renderWeeklyTable();
   renderArTable();
+  renderApTable();
   renderOrdersTable();
   renderDocsList();
   updateHeaderAndDots(data, data.profile_audit);
+  await updateRiskAppetite({ delta_risk: state.deltaRisk });
   await refreshReview(true);
 }
 
@@ -545,7 +672,7 @@ function renderAdvisorBox(rk, advice) {
         <h4 style="margin:0;">${state.review && state.review.status === 'rm_da_duyet' ? 'Phương án RM đã duyệt' : state.review && state.review.status === 'rm_tu_choi' ? 'Phương án RM đã từ chối' : 'Đề xuất tạm thời (chưa được RM duyệt)'}</h4>
         <span class="tag ${verdictCls}">${hz(verdictText)}</span>
       </div>
-      <p class="subtext" style="margin:6px 0 10px;">Xếp theo nhóm mức phủ nhu cầu, rồi theo điểm (chi phí, tiến độ, kỳ hạn). Thứ hạng do hệ thống tính, AI không thay đổi.</p>
+      <p class="subtext" style="margin:6px 0 10px;">Xếp theo nhóm mức phủ nhu cầu, rồi theo điểm (chi phí, tiến độ, kỳ hạn). Thứ hạng do hệ thống tính, AI không thay đổi.${rk.risk_appetite ? `<br><strong>${esc(riskAppetiteSummaryLine(rk.risk_appetite))}</strong>` : ''}</p>
       ${(rk.canh_bao_he_thong || []).map((w) => `<div class="alert-card alert-warn" style="margin-bottom:8px;">${hz(w)}</div>`).join('')}
       ${(rk.loi_nhat_quan && rk.loi_nhat_quan.length) ? `<div class="alert-card alert-err">Bảng xếp hạng lệch luật: ${hz(rk.loi_nhat_quan.join('; '))}</div>` : ''}
       ${table}
@@ -591,6 +718,10 @@ function triggerAnalysis() {
   document.getElementById('consent-data').checked = false;
   document.getElementById('consent-cic').checked = false;
   document.getElementById('consent-confirm').disabled = true;
+  const raSum = document.getElementById('consent-ra-summary');
+  if (raSum) {
+    raSum.textContent = riskAppetiteSummaryLine(state.riskAppetite);
+  }
   document.getElementById('consent-modal').classList.remove('hidden');
 }
 
@@ -601,7 +732,7 @@ function closeConsentModal() {
 async function runAnalysisWithConsent() {
   switchTab('tab-analysis');
   const out = document.getElementById('analysis-output');
-  out.innerHTML = `<div class="empty-state">Đang truy vấn hồ sơ <strong>${state.bundle.sme_id}</strong> từ Database và chạy mô hình phân tích...</div>`;
+  out.innerHTML = `<div class="empty-state">Đang truy vấn hồ sơ <strong>${state.bundle.sme_id}</strong> từ Database và chạy mô hình phân tích (Δ = ${fmtDelta(state.deltaRisk)})...</div>`;
   try {
     const res = await apiFetch('/api/me/analyze', {
       method: 'POST',
@@ -611,8 +742,10 @@ async function runAnalysisWithConsent() {
         save_run: true,
         consent_data_sharing: true,
         consent_cic: true,
+        delta_risk: state.deltaRisk,
       }),
     });
+    if (res.risk_appetite) renderRiskAppetiteWidget(res.risk_appetite);
     await loadBundle();
     switchTab('tab-analysis');
     renderAnalysisResult(res);
@@ -786,6 +919,61 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateHeaderAndDots(state.bundle, res.profile_audit);
       showToast('Đã lưu danh sách Công nợ phải thu!');
     } catch (err) { showToast(err.message, true); }
+  });
+
+  document.getElementById('btn-add-ap').addEventListener('click', () => {
+    const nextIdx = state.apRows.length + 1;
+    state.apRows.push({
+      bill_id: `AP-${state.bundle.sme_id}-${String(nextIdx).padStart(4, '0')}`,
+      ten_nha_cung_cap: '',
+      han_thanh_toan: '2027-01-25',
+      gia_tri_vnd: 400000000,
+      da_tra_vnd: 0,
+      con_lai_vnd: 400000000,
+      trang_thai: 'chua_den_han',
+    });
+    renderApTable();
+  });
+
+  document.getElementById('btn-save-ap').addEventListener('click', async () => {
+    try {
+      const res = await apiFetch('/api/me/accounts-payable', {
+        method: 'PUT',
+        body: JSON.stringify({ rows: state.apRows, replace: true }),
+      });
+      state.apRows = res.accounts_payable;
+      renderApTable();
+      updateHeaderAndDots(state.bundle, res.profile_audit);
+      showToast('Đã lưu danh sách Công nợ phải trả!');
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  // Khẩu vị rủi ro (1-NN TF-IDF & Thanh trượt Δ)
+  const raInput = document.getElementById('ra-chat-input');
+  const submitRaChat = () => {
+    const msg = (raInput.value || '').trim();
+    if (!msg) return;
+    updateRiskAppetite({ message: msg });
+  };
+  document.getElementById('btn-ra-send').addEventListener('click', submitRaChat);
+  raInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitRaChat(); }
+  });
+  document.querySelectorAll('#ra-sample-chips [data-ra-msg]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      raInput.value = chip.dataset.raMsg;
+      updateRiskAppetite({ message: chip.dataset.raMsg });
+    });
+  });
+  document.querySelectorAll('[data-ra-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      renderRiskAppetiteWidget(null, false);
+      updateRiskAppetite({ delta_risk: Number(btn.dataset.raPreset) });
+    });
+  });
+  document.getElementById('ra-slider').addEventListener('change', (e) => {
+    renderRiskAppetiteWidget(null, false);
+    updateRiskAppetite({ delta_risk: Number(e.target.value) });
   });
 
   document.getElementById('btn-add-order').addEventListener('click', () => {
@@ -1032,6 +1220,7 @@ function renderRmDetail() {
         <div class="kpi-box"><div class="kpi-label">Mức an toàn</div><div class="kpi-val">${fmtVnd(d.muc_an_toan_vnd)}</div></div>
         <div class="kpi-box"><div class="kpi-label">CIC / nợ quá hạn</div><div class="kpi-val">${cred.nhom_no_cic ?? '—'} / ${cred.no_qua_han === 1 || cred.no_qua_han === '1' ? 'Có' : 'Không'}</div></div>
       </div>
+      ${d.risk_appetite ? `<div class="notice-info" style="margin:12px 0 0;"><strong>${esc(riskAppetiteSummaryLine(d.risk_appetite))}</strong></div>` : ''}
     </div>
     <div class="card-form">
       <h4 style="margin:0 0 8px;">Top ${(d.ranking || []).length} phương án hệ thống chọn (trên ${esc(d.so_goi_xep_hang ?? (d.ranking || []).length)} gói hợp lệ)</h4>

@@ -15,6 +15,7 @@ from storage.db import (
     login_sme_account,
     logout_session,
     register_sme_account,
+    update_accounts_payable_section,
     update_accounts_receivable_section,
     update_credit_collateral_section,
     update_credit_files_section,
@@ -97,7 +98,7 @@ def main() -> int:
     p_upd.add_argument(
         '--section',
         required=True,
-        choices=('profile', 'financial', 'credit', 'weekly', 'ar', 'orders', 'docs'),
+        choices=('profile', 'financial', 'credit', 'weekly', 'ar', 'ap', 'orders', 'docs'),
         help='Bảng thông tin cần cập nhật.',
     )
     p_upd.add_argument('--data', required=True, help='Chuỗi JSON hoặc đường dẫn file JSON chứa dữ liệu cập nhật.')
@@ -174,6 +175,10 @@ def main() -> int:
                 updated = update_weekly_cashflow_section(sid, payload, db_path=args.db)
             elif sec == 'ar':
                 updated = update_accounts_receivable_section(
+                    sid, payload, replace=not args.append, db_path=args.db
+                )
+            elif sec == 'ap':
+                updated = update_accounts_payable_section(
                     sid, payload, replace=not args.append, db_path=args.db
                 )
             elif sec == 'orders':

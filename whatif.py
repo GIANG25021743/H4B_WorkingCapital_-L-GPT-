@@ -279,8 +279,35 @@ def simulate_whatif(
             if bundle['raw_merged_case'].get(ck) in (None, '') and cred.get(ck) not in (None, ''):
                 _set_case_field(bundle, ck, cred[ck])
 
-    sim_bundle, applied_changes = apply_overrides(bundle, overrides)
-    sim_eval = evaluate_bundle(sim_bundle, include_simulations=False, include_weekly_detail=False)
+    base_delta = int(((base_snapshot or {}).get('risk_appetite') or {}).get('delta_risk', 0))
+    sim_delta = base_delta
+    has_delta_override = 'delta_risk' in overrides and overrides['delta_risk'] is not None
+    if has_delta_override:
+        raw_d = overrides['delta_risk']
+        if isinstance(raw_d, bool):
+            raise ValueError('delta_risk phải là số nguyên trong [-12, +12]')
+        sim_delta = int(raw_d)
+        if not -12 <= sim_delta <= 12:
+            raise ValueError(f'delta_risk ngoài miền [-12, +12]: {sim_delta}')
+
+    other_overrides = {k: v for k, v in overrides.items() if k != 'delta_risk'}
+    if other_overrides:
+        sim_bundle, applied_changes = apply_overrides(bundle, other_overrides)
+    elif has_delta_override:
+        sim_bundle = copy.deepcopy(bundle)
+        applied_changes = []
+    else:
+        raise ValueError('Chưa có tham số thay đổi giả định hợp lệ nào được áp dụng.')
+
+    if has_delta_override:
+        applied_changes.append(f'Khẩu vị rủi ro (Δ): {base_delta:+d} -> {sim_delta:+d}')
+
+    sim_eval = evaluate_bundle(
+        sim_bundle,
+        include_simulations=False,
+        include_weekly_detail=False,
+        delta_risk=sim_delta,
+    )
     sim_snap = build_ranking_from_result(sim_eval)
 
     if sim_snap['ket_luan_an_toan'] == 'ho_so_chua_du':
@@ -473,6 +500,17 @@ def parse_whatif_from_text(question: str) -> dict[str, Any]:
             week_ovs.append({'tuan': wk, f'{kind}_delta_vnd': delta})
     if week_ovs:
         wa['week_overrides'] = week_ovs
+
+    # 10. Điều chỉnh khẩu vị rủi ro Δ ∈ [-12, +12]
+    m_delta = re.search(r'(?:delta|δ|Δ)\s*(?:=|là|la|bằng|bang|về|ve)?\s*([+-]?\d{1,2})\b', question, re.I)
+    if m_delta:
+        ov['delta_risk'] = max(-12, min(12, int(m_delta.group(1))))
+    elif re.search(r'ưu tiên\s*(?:giảm\s*)?(?:chi phí|lãi suất thấp|lãi thấp|vay rẻ)', q):
+        ov['delta_risk'] = -12
+    elif re.search(r'ưu tiên\s*(?:tốc độ|giải ngân nhanh|đúng hạn|kịp tiến độ|an toàn)', q):
+        ov['delta_risk'] = 12
+    elif re.search(r'(?:khẩu vị|trọng số)\s*(?:cân bằng|mặc định)', q):
+        ov['delta_risk'] = 0
 
     if wa:
         ov['weekly_adjustments'] = wa

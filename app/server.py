@@ -16,9 +16,11 @@ from pydantic import BaseModel, Field
 
 from analyze_case import analyze_sme
 from cic_lookup import lookup_cic
-from review import build_review_snapshot
+from engine import forecast
 from evaluate import audit_profile_completeness
 from ranking import build_ranking, check_ranking
+from review import build_review_snapshot
+from risk_appetite import classify_preference, compute_weights, is_urgent_case
 from storage.db import (
     DEFAULT_DB_PATH,
     DEMO_DEFAULT_PASSWORD,
@@ -40,6 +42,7 @@ from storage.db import (
     register_sme_account,
     save_consent,
     submit_review,
+    update_accounts_payable_section,
     update_accounts_receivable_section,
     update_credit_collateral_section,
     update_credit_files_section,
@@ -108,6 +111,13 @@ class AnalyzeOptions(BaseModel):
     save_run: bool = True
     consent_data_sharing: bool = False
     consent_cic: bool = False
+    delta_risk: int = Field(default=0, ge=-12, le=12)
+
+
+class RiskAppetiteRequest(BaseModel):
+    message: str | None = None
+    delta_risk: int | None = Field(default=None, ge=-12, le=12)
+    current_delta_risk: int = Field(default=0, ge=-12, le=12)
 
 
 class DecisionRequest(BaseModel):
@@ -387,6 +397,22 @@ def api_update_ar(
         raise HTTPException(status_code=400, detail=f'Dữ liệu công nợ phải thu không hợp lệ: {exc}') from exc
 
 
+@app.put('/api/me/accounts-payable')
+def api_update_ap(
+    payload: RowsPayload,
+    sess: dict[str, Any] = Depends(require_auth),
+) -> dict[str, Any]:
+    db_p = get_db_path()
+    try:
+        updated = update_accounts_payable_section(
+            sess['sme_id'], payload.rows, replace=payload.replace, db_path=db_p
+        )
+        audit = audit_profile_completeness(load_sme_bundle(sess['sme_id'], db_path=db_p))
+        return {'status': 'updated', 'accounts_payable': updated, 'profile_audit': audit}
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise HTTPException(status_code=400, detail=f'Dữ liệu công nợ phải trả không hợp lệ: {exc}') from exc
+
+
 @app.put('/api/me/sales-orders')
 def api_update_orders(
     payload: RowsPayload,
@@ -417,6 +443,54 @@ def api_update_docs(
         raise HTTPException(status_code=400, detail=f'Dữ liệu giấy tờ hồ sơ không hợp lệ: {exc}') from exc
 
 
+@app.post('/api/me/risk-appetite')
+def api_risk_appetite(
+    req: RiskAppetiteRequest,
+    sess: dict[str, Any] = Depends(require_auth),
+) -> dict[str, Any]:
+    """Phân loại câu tiếng Việt 1-NN TF-IDF hoặc xem trước bộ trọng số theo thanh trượt Δ ∈ [-12, +12]."""
+    db_p = get_db_path()
+    bundle = load_sme_bundle(sess['sme_id'], db_path=db_p)
+    audit = audit_profile_completeness(bundle)
+    summary = None
+    urgent = False
+    if audit['can_run_full_cashflow_analysis']:
+        case_for_cf = dict(bundle['engine_inputs']['case'])
+        if not str(case_for_cf.get('nhom_no_cic') or '').strip():
+            case_for_cf['nhom_no_cic'] = '1'
+        if not str(case_for_cf.get('no_qua_han') or '').strip():
+            case_for_cf['no_qua_han'] = '0'
+        summary, _ = forecast(case_for_cf, bundle['engine_inputs']['weekly'])
+        urgent = is_urgent_case(case_for_cf, summary)
+
+    has_msg = bool(req.message and req.message.strip())
+    if has_msg and req.delta_risk is not None:
+        raise HTTPException(status_code=400, detail='Chỉ gửi một trong hai trường: message hoặc delta_risk.')
+    if not has_msg and req.delta_risk is None:
+        raise HTTPException(status_code=400, detail='Vui lòng nhập câu ưu tiên hoặc chọn mức Δ.')
+
+    try:
+        if has_msg:
+            adv = classify_preference(req.message or '', bundle, summary)
+            effective_delta = req.current_delta_risk if adv.delta is None else adv.delta
+            alloc = compute_weights(urgent, int(effective_delta))
+            return {
+                'mode': 'chat',
+                'advice': adv.to_dict(),
+                'risk_appetite': alloc,
+                'can_run_full_cashflow_analysis': audit['can_run_full_cashflow_analysis'],
+            }
+        alloc = compute_weights(urgent, int(req.delta_risk))  # type: ignore[arg-type]
+        return {
+            'mode': 'manual',
+            'advice': None,
+            'risk_appetite': alloc,
+            'can_run_full_cashflow_analysis': audit['can_run_full_cashflow_analysis'],
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post('/api/me/analyze')
 def api_analyze_me(
     opts: AnalyzeOptions | None = None,
@@ -444,6 +518,7 @@ def api_analyze_me(
         include_simulations=True,
         include_weekly_detail=True,
         save_run=options.save_run,
+        delta_risk=options.delta_risk,
     )
     verified_ok, checks = verify_case(result)
     if not verified_ok:
@@ -453,7 +528,7 @@ def api_analyze_me(
     # Doanh nghiệp xem đề xuất tạm thời qua /api/me/ranking, trạng thái duyệt qua /api/me/review.
     review = None
     if result['analysis_mode'] == 'FULL_EVALUATION':
-        snapshot = build_review_snapshot(sess['sme_id'], db_path=db_p)
+        snapshot = build_review_snapshot(sess['sme_id'], db_path=db_p, delta_risk=options.delta_risk)
         if snapshot:
             review = submit_review(sess['sme_id'], snapshot, db_path=db_p)
     else:
@@ -461,6 +536,7 @@ def api_analyze_me(
     cashflow = result.get('cashflow_forecast') or {}
     return {
         'analysis_mode': result['analysis_mode'],
+        'risk_appetite': result.get('risk_appetite'),
         'profile_audit': result['profile_audit'],
         'cashflow_forecast': {'summary': cashflow.get('summary')},
         'review': _sme_review_view(review),

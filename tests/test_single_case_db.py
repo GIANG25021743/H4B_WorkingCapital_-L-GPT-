@@ -80,7 +80,12 @@ class SingleCaseDatabaseTests(unittest.TestCase):
 
                 expected_rec = self.batch_recommendations[sid]
                 actual_rec = res['recommendation_draft']
+                is_zero_need = actual_sum['nhu_cau_von_btc_vnd'] == 0
                 for k, v in expected_rec.items():
+                    # Khi nhu cầu = 0, không chấm sản phẩm vay theo recommendation-logic.md nên không sinh safety_blockers giả.
+                    if is_zero_need and k == 'vpbank_safety_blockers':
+                        self.assertEqual(actual_rec[k], '')
+                        continue
                     self.assertEqual(str(actual_rec[k]), v, f'{sid} recommendation mismatch on {k}')
 
                 expected_elig = self.batch_elig_in_scope[sid]
@@ -94,8 +99,14 @@ class SingleCaseDatabaseTests(unittest.TestCase):
                     for k, v in exp_item.items():
                         self.assertEqual(str(item[k]), v, f'{sid}/{item["ma_san_pham"]} elig mismatch on {k}')
 
-                expected_evals = self.batch_evaluations.get(sid, [])
                 actual_evals = res['financing_evaluations']
+                if is_zero_need:
+                    self.assertEqual(actual_evals, [])
+                    self.assertEqual(res.get('post_financing_simulations', []), [])
+                    self.assertEqual(evaluate_sme_baseline(sid, db_path=self.db_path), [])
+                    continue
+
+                expected_evals = self.batch_evaluations.get(sid, [])
                 self.assertEqual(len(actual_evals), len(expected_evals))
                 for act_ev, exp_ev in zip(actual_evals, expected_evals):
                     for k, v in exp_ev.items():
