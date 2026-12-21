@@ -46,18 +46,22 @@ def evaluate(c,p,s=None,w=None,ar=None,orders=None,db_path=DEFAULT_DB_PATH,delta
         if s['ngay_phuc_hoi_muc_an_toan']: repayment=day(s['ngay_phuc_hoi_muc_an_toan']); ref='weekly_cashflow_forecast:tuan_'+str(s['tuan_phuc_hoi_muc_an_toan_sau_day']); source_kind='dong_tien_du_bao'; note='Ngày phục hồi dòng tiền, chưa xác nhận khoản thu cụ thể.'
         else: note='Chưa phục hồi mức an toàn trong 26 tuần.'
     days=max(7,((repayment or horizon)-disb).days); maxdays=n(p,'ky_han_toi_da_ngay'); rate=dec(c,'lai_suat_han_muc_hien_huu') if src=='han_muc_hien_huu' else (dec(p,'lai_suat_nam_toi_thieu')+(dec(p,'lai_suat_nam_toi_da')-dec(p,'lai_suat_nam_toi_thieu'))*min(Decimal(1),{1:Decimal('.15'),2:Decimal('.55'),3:Decimal('.85')}.get(n(c,'nhom_no_cic'),Decimal(1))+(Decimal('.1') if n(c,'so_nam_hoat_dong')<3 else Decimal(0)))).quantize(Decimal('.0001'),rounding=ROUND_HALF_UP)
-    cost=int((Decimal(amount)*(rate*days/365+dec(p,'phi_khoan_vay_pct'))).quantize(Decimal('1'),rounding=ROUND_HALF_UP)); coverage=amount/need if need else 0
+    fee_rate=dec(p,'phi_khoan_vay_pct')
+    cost=int((Decimal(amount)*(rate*days/365+fee_rate)).quantize(Decimal('1'),rounding=ROUND_HALF_UP)); interest_vnd=int((Decimal(amount)*rate*days/365).quantize(Decimal('1'),rounding=ROUND_HALF_UP)); fee_vnd=cost-interest_vnd; coverage=amount/need if need else 0
     left=(critical-now).days
     if s['tuan_am_dau_tien']==1: left=min(left,4)
     urgent=left<=4 and not n(c,'so_ngay_co_the_tu_xoay'); timely=lead<=left+n(c,'so_ngay_co_the_tu_xoay'); cost_score=max(0,min(1,(.1-cost/amount)/.1)) if amount else 0; tenor_score=min(1,maxdays/days)
     alloc=compute_weights(urgent,delta_risk); weights=alloc['weights_tuple']
-    score=100*sum(a*b for a,b in zip(weights,(coverage,cost_score,1 if timely else .15,tenor_score)))-(25 if days>1.25*maxdays else 0)
+    raw_parts=(coverage,cost_score,1 if timely else .15,tenor_score)
+    points=[round(100*a*b,4) for a,b in zip(weights,raw_parts)]
+    penalty=25 if days>1.25*maxdays else 0
+    score=100*sum(a*b for a,b in zip(weights,raw_parts))-penalty
     rejected=[]
     if not need: rejected.append('khong_can_von')
     if amount<50_000_000: rejected.append('duoi_50_trieu')
     if days>1.5*maxdays: rejected.append('vuot_1_5_ky_han')
     if not repayment or repayment<disb: rejected.append('chua_xac_dinh_ngay_tra_no')
-    return dict(case_id=c['case_id'],ma_san_pham=pid,nha_cung_cap=p['nha_cung_cap'],nhom=p['nhom'],nguon_tai_san=src,gia_tri_nguon_vnd=val if val is not None else '',nhu_cau_vnd=need,so_tien_tai_tro_vnd=amount,ty_le_dap_ung=round(coverage,6),lai_suat_nam=str(rate),phi_pct=p['phi_khoan_vay_pct'],co_so_lai_suat=p['co_so_lai_suat'],chi_phi_uoc_tinh_vnd=cost,so_ngay_su_dung_von=days,ky_han_toi_da_ngay=maxdays,ngay_giai_ngan_gia_dinh=str(disb),ngay_chi_dung_de_tinh=str(critical),kip_tien_do=int(timely),nguon_tra_no_tham_chieu=ref,loai_nguon_tra_no=source_kind,ngay_tra_no_tham_chieu=str(repayment or ''),ghi_chu=note,diem=round(max(0,score),4),delta_risk=alloc['delta_risk'],delta_risk_effective=alloc['delta_risk_effective'],dat_danh_gia_so_bo=int(not rejected),ly_do_loai_danh_gia='|'.join(rejected),can_rm_xac_minh=1)
+    return dict(case_id=c['case_id'],ma_san_pham=pid,ten_san_pham=p['ten_san_pham'],nha_cung_cap=p['nha_cung_cap'],nhom=p['nhom'],nguon_tai_san=src,yeu_cau_tsbd=p['yeu_cau_tsbd'],so_ngay_giai_ngan=lead,ty_le_ung_truoc=p['ty_le_ung_truoc'],tran_ap_dung_vnd=cap,gia_tri_nguon_vnd=val if val is not None else '',nhu_cau_vnd=need,so_tien_tai_tro_vnd=amount,ty_le_dap_ung=round(coverage,6),lai_suat_nam=str(rate),phi_pct=p['phi_khoan_vay_pct'],co_so_lai_suat=p['co_so_lai_suat'],lai_suat_thang_cong_khai=p.get('lai_suat_thang_cong_khai',''),tien_lai_vnd=interest_vnd,phi_khoan_vay_vnd=fee_vnd,chi_phi_uoc_tinh_vnd=cost,so_ngay_su_dung_von=days,ky_han_toi_da_ngay=maxdays,ngay_giai_ngan_gia_dinh=str(disb),ngay_chi_dung_de_tinh=str(critical),kip_tien_do=int(timely),nguon_tra_no_tham_chieu=ref,loai_nguon_tra_no=source_kind,ngay_tra_no_tham_chieu=str(repayment or ''),ghi_chu=note,diem_thanh_phan=points,phat_ky_han=penalty,diem=round(max(0,score),4),delta_risk=alloc['delta_risk'],delta_risk_effective=alloc['delta_risk_effective'],dat_danh_gia_so_bo=int(not rejected),ly_do_loai_danh_gia='|'.join(rejected),can_rm_xac_minh=1)
 
 def evaluate_sme_baseline(sme_id, db_path=DEFAULT_DB_PATH, delta_risk=0):
     """Fetch 1 SME by sme_id from SQLite and compute baseline evaluation for all Appendix-A-eligible products."""

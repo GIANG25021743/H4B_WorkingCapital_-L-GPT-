@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS sme_financial_assessments (
     so_ngay_co_the_tu_xoay INTEGER DEFAULT NULL CHECK (so_ngay_co_the_tu_xoay IS NULL OR so_ngay_co_the_tu_xoay >= 0),
     ngay_chi_trong_yeu TEXT NOT NULL DEFAULT '',
     ngay_thu_vu_du_kien TEXT NOT NULL DEFAULT '',
+    muc_dich_von TEXT NOT NULL DEFAULT 'inventory',
     updated_at TEXT NOT NULL DEFAULT '',
     CHECK (case_id = sme_id)
 );
@@ -248,7 +249,7 @@ CREATE TABLE IF NOT EXISTS rm_sessions (
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
 );
 
--- Hồ sơ phương án gửi RM duyệt. snapshot_json là bản chụp top 3 phương án tại thời điểm gửi.
+-- Hồ sơ phương án gửi RM duyệt. snapshot_json là bản chụp phương án tại thời điểm gửi (hoặc sau khi RM chỉnh sửa và duyệt).
 -- ghi_chu_gui_sme: lý do/ghi chú RM gửi doanh nghiệp. ghi_chu_noi_bo: chỉ RM thấy.
 CREATE TABLE IF NOT EXISTS rm_reviews (
     review_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -261,7 +262,24 @@ CREATE TABLE IF NOT EXISTS rm_reviews (
     rm_username TEXT NOT NULL DEFAULT '',
     rm_ho_ten TEXT NOT NULL DEFAULT '',
     ghi_chu_gui_sme TEXT NOT NULL DEFAULT '',
-    ghi_chu_noi_bo TEXT NOT NULL DEFAULT ''
+    ghi_chu_noi_bo TEXT NOT NULL DEFAULT '',
+    muc_dich_von TEXT NOT NULL DEFAULT '',
+    requested_amount_vnd INTEGER DEFAULT NULL,
+    requested_note TEXT NOT NULL DEFAULT '',
+    requested_at TEXT NOT NULL DEFAULT '',
+    return_reason_code TEXT NOT NULL DEFAULT '',
+    reject_reason_code TEXT NOT NULL DEFAULT '',
+    rm_edits_json TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_rm_reviews_sme ON rm_reviews(sme_id, review_id);
 CREATE INDEX IF NOT EXISTS idx_rm_reviews_status ON rm_reviews(status);
+
+-- Nhật ký phiên tư vấn & lịch sử đồng ý theo version
+CREATE TABLE IF NOT EXISTS sme_session_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    version INTEGER NOT NULL DEFAULT 1,
+    event_text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_events_sme ON sme_session_events(sme_id, event_id);

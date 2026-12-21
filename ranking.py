@@ -21,12 +21,19 @@ PART_COVER = 0.45
 TIER_ORDER = {'A_phu_tu_70': 0, 'B_phu_45_den_70': 1, 'C_phu_duoi_45': 2}
 
 ROW_KEYS = [
-    'ma_san_pham', 'nha_cung_cap', 'nhom', 'diem', 'so_tien_tai_tro_vnd', 'ty_le_dap_ung',
-    'lai_suat_nam', 'chi_phi_uoc_tinh_vnd', 'so_ngay_su_dung_von', 'ky_han_toi_da_ngay',
-    'kip_tien_do', 'ngay_giai_ngan_gia_dinh', 'ngay_tra_no_tham_chieu',
+    'ma_san_pham', 'ten_san_pham', 'nha_cung_cap', 'nhom', 'nguon_tai_san', 'yeu_cau_tsbd',
+    'so_ngay_giai_ngan', 'ty_le_ung_truoc', 'tran_ap_dung_vnd', 'gia_tri_nguon_vnd',
+    'diem', 'diem_thanh_phan', 'phat_ky_han',
+    'so_tien_tai_tro_vnd', 'ty_le_dap_ung',
+    'lai_suat_nam', 'phi_pct', 'co_so_lai_suat', 'lai_suat_thang_cong_khai',
+    'tien_lai_vnd', 'phi_khoan_vay_vnd', 'chi_phi_uoc_tinh_vnd',
+    'so_ngay_su_dung_von', 'ky_han_toi_da_ngay',
+    'kip_tien_do', 'ngay_giai_ngan_gia_dinh', 'ngay_chi_dung_de_tinh', 'ngay_tra_no_tham_chieu',
     'safety_status', 'safety_blockers', 'stress_risk', 'product_docs_to_verify',
+    'repayment_sources', 'repayment_sources_detail', 'repayment_source_total_vnd', 'repayment_total_vnd',
     'post_min_balance_vnd', 'stress_5pct_min_vnd', 'stress_delay14_min_vnd',
     'stress_delay_min_vnd', 'delay_avg_days', 'delay_simulation_status', 'delay_simulation_note',
+    'delayed_beyond', 'order_net_benefit_vnd',
     'tenor_extension_note', 'ghi_chu',
 ]
 

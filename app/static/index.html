@@ -1,652 +1,83 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cổng Hồ sơ & Phân tích Vốn lưu động SME</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Dòng vốn AI · H4B Working Capital</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <div id="toast" class="toast hidden"></div>
-
-  <!-- VIEW 1: ĐĂNG NHẬP / ĐĂNG KÝ -->
-  <main id="auth-view" class="auth-container">
-    <div class="auth-card">
-      <div class="brand-header">
-        <span class="badge-brand">SME Working Capital V3</span>
-        <h1>Cổng Hồ sơ & Đánh giá Vốn lưu động</h1>
-        <p>Đăng nhập hoặc tạo tài khoản doanh nghiệp mới để cập nhật hồ sơ và phân tích phương án tài trợ.</p>
+  <div id="stars" aria-hidden="true"></div>
+  <header class="top">
+    <div class="wrap line">
+      <div class="brand" id="brand-home" style="cursor:pointer">
+        <svg width="34" height="34" viewBox="0 0 38 38" fill="none" aria-hidden="true">
+          <rect width="38" height="38" rx="11" fill="#00B74F"/>
+          <path d="M7 27 L16 17 L22 22 L31 10 M21 10 H31 V20" stroke="#e3efdf" stroke-width="3.4" stroke-linejoin="round"/>
+          <path d="M7 18 L15 9" stroke="white" stroke-width="3.4"/>
+        </svg>
+        Dòng vốn <span class="brandtag">AI</span>
       </div>
-
-      <div class="auth-tabs">
-        <button class="auth-tab active" data-auth-tab="login">Đăng nhập</button>
-        <button class="auth-tab" data-auth-tab="register">Đăng ký doanh nghiệp mới</button>
+      <div class="navpill" id="top-navpill">
+        <a href="#workspace" id="nav-workspace">Công cụ tư vấn</a>
+        <a href="#agents" id="nav-agents">AI Agents</a>
+        <button type="button" id="nav-help">Cách hoạt động</button>
       </div>
-
-      <!-- Form Đăng nhập -->
-      <form id="login-form" class="auth-form">
-        <div class="field">
-          <label>Tên đăng nhập hoặc Mã SME</label>
-          <input type="text" id="login-username" placeholder="Ví dụ: sme1091 hoặc tên tài khoản" required />
-        </div>
-        <div class="field">
-          <label>Mật khẩu</label>
-          <input type="password" id="login-password" placeholder="Nhập mật khẩu" required />
-        </div>
-        <button type="submit" class="btn btn-primary btn-full">Đăng nhập vào hệ thống</button>
-
-        <div class="demo-box">
-          <div class="demo-title">Doanh nghiệp: đăng nhập nhanh tài khoản mẫu (mật khẩu: <code>demo123</code>):</div>
-          <div id="demo-buttons" class="demo-buttons"></div>
-          <div class="demo-title" style="margin-top:10px;">Chuyên viên ngân hàng (RM): tài khoản mẫu (mật khẩu: <code>demo123</code>):</div>
-          <div id="rm-demo-buttons" class="demo-buttons"></div>
-        </div>
-      </form>
-
-      <!-- Form Đăng ký mới (hồ sơ trống chỉ cần thông tin cơ bản) -->
-      <form id="register-form" class="auth-form hidden">
-        <div class="notice-info">
-          Tài khoản mới sẽ được cấp mã <strong>SME_ID</strong> riêng với hồ sơ trống (chỉ cần thông tin cơ bản bên dưới). Sau khi vào hệ thống, bạn có thể cập nhật dần các bảng tài chính, dòng tiền hoặc bấm Phân tích để AI chỉ ra các mục còn thiếu.
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label>Tên đăng nhập *</label>
-            <input type="text" id="reg-username" placeholder=" tối thiểu 3 ký tự" required />
-          </div>
-          <div class="field">
-            <label>Mật khẩu *</label>
-            <input type="password" id="reg-password" placeholder=" tối thiểu 4 ký tự" required />
-          </div>
-        </div>
-        <div class="field">
-          <label>Tên doanh nghiệp *</label>
-          <input type="text" id="reg-name" placeholder="Ví dụ: Công ty TNHH Sản xuất Minh Phát" required />
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label>Loại hình (có thể cập nhật sau)</label>
-            <select id="reg-loai-hinh"><option value="">-- Chọn sau --</option></select>
-          </div>
-          <div class="field">
-            <label>Ngành nghề (có thể cập nhật sau)</label>
-            <select id="reg-ma-nganh"><option value="">-- Chọn sau --</option></select>
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label>Mã số thuế</label>
-            <input type="text" id="reg-mst" placeholder="Ví dụ: SYN0002001" />
-          </div>
-          <div class="field">
-            <label>Tỉnh / Thành phố</label>
-            <input type="text" id="reg-tinh" placeholder="Ví dụ: TP. Hồ Chí Minh" />
-          </div>
-        </div>
-        <button type="submit" class="btn btn-primary btn-full">Tạo tài khoản & Khởi tạo hồ sơ</button>
-      </form>
+      <div class="row">
+        <span class="online" id="conn-badge"><i></i> <span id="conn-label">Hệ thống sẵn sàng</span></span>
+        <button type="button" id="btn-edit-profile" class="btn plain small" hidden>Dữ liệu hồ sơ</button>
+        <button type="button" id="help" class="btn plain small">Hướng dẫn</button>
+        <button type="button" class="btn linebtn small" id="close" hidden>Đóng hồ sơ</button>
+      </div>
     </div>
+  </header>
+
+  <main class="wrap" id="root" tabindex="-1">
+    <p style="padding:40px 0">Đang mở giao diện…</p>
   </main>
 
-  <!-- VIEW 2: PORTAL DOANH NGHIỆP ĐÃ ĐĂNG NHẬP -->
-  <div id="portal-view" class="portal-layout hidden">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="sme-badge" id="hdr-sme-id">SME----</div>
-        <div>
-          <h2 id="hdr-sme-name">Tên doanh nghiệp</h2>
-          <span class="subtext">Tài khoản: <strong id="hdr-username"></strong> • Mã dùng cho AI Agent: <code id="hdr-agent-code"></code></span>
-        </div>
-      </div>
-      <div class="topbar-right">
-        <div class="completeness-pill">
-          <span>Độ hoàn thiện hồ sơ: <strong id="hdr-comp-pct">0%</strong></span>
-          <div class="progress-track"><div id="hdr-comp-bar" class="progress-fill"></div></div>
-        </div>
-        <button id="btn-run-analyze-top" class="btn btn-accent">Phân tích Hồ sơ & Vốn</button>
-        <button id="btn-logout" class="btn btn-outline">Đăng xuất</button>
-      </div>
-    </header>
+  <footer class="wrap line">
+    <span>H4B · Working Capital V3 &nbsp; / &nbsp; Hệ thống đa tác nhân AI & SQLite</span>
+    <span>Chỉ hỗ trợ tư vấn. Không tự phê duyệt, ký hợp đồng hoặc giải ngân.</span>
+  </footer>
 
-    <div class="portal-body">
-      <aside class="sidebar">
-        <div class="sidebar-group-title">CẬP NHẬT HỒ SƠ DOANH NGHIỆP</div>
-        <button class="nav-item active" data-tab="tab-profile">
-          <span>1. Pháp lý cơ bản</span>
-          <span class="dot" id="dot-profile"></span>
-        </button>
-        <button class="nav-item" data-tab="tab-financial">
-          <span>2. Tài chính & Thanh khoản</span>
-          <span class="dot" id="dot-financial"></span>
-        </button>
-        <button class="nav-item" data-tab="tab-credit">
-          <span>3. Tín dụng, CIC & TSBĐ</span>
-          <span class="dot" id="dot-credit"></span>
-        </button>
-        <button class="nav-item" data-tab="tab-weekly">
-          <span>4. Dòng tiền 26 tuần</span>
-          <span class="dot" id="dot-weekly"></span>
-        </button>
-        <button class="nav-item" data-tab="tab-ar-orders">
-          <span>5. Công nợ & Đơn hàng</span>
-          <span class="dot" id="dot-ar"></span>
-        </button>
-        <button class="nav-item" data-tab="tab-docs">
-          <span>6. Giấy tờ pháp lý</span>
-          <span class="dot" id="dot-docs"></span>
-        </button>
+  <div id="notice" role="alert" hidden></div>
 
-        <div class="sidebar-group-title" style="margin-top:18px;">ĐÁNH GIÁ & TƯ VẤN</div>
-        <button class="nav-item nav-highlight" data-tab="tab-analysis">
-          <span>7. Kết quả Phân tích & Chẩn đoán</span>
-        </button>
-      </aside>
-
-      <section class="content-area">
-        <!-- TAB 1: PHÁP LÝ CƠ BẢN -->
-        <div id="tab-profile" class="tab-panel">
-          <div class="panel-header">
-            <div>
-              <h3>1. Hồ sơ Định danh & Pháp lý cơ bản (<code>sme_profiles</code>)</h3>
-              <p>Thông tin nhận diện, loại hình pháp lý, ngành nghề và thâm niên hoạt động của doanh nghiệp.</p>
-            </div>
-          </div>
-          <form id="form-profile" class="card-form">
-            <div class="grid-2">
-              <div class="field">
-                <label>Tên doanh nghiệp *</label>
-                <input type="text" name="ten_doanh_nghiep" required />
-              </div>
-              <div class="field">
-                <label>Mã số thuế</label>
-                <input type="text" name="ma_so_thue_gia_lap" placeholder="SYN..." />
-              </div>
-            </div>
-            <div class="grid-3">
-              <div class="field">
-                <label>Loại hình doanh nghiệp *</label>
-                <select name="loai_hinh" id="sel-loai-hinh"><option value="">-- Chọn loại hình --</option></select>
-              </div>
-              <div class="field">
-                <label>Ngành kinh doanh chính *</label>
-                <select name="ma_nganh" id="sel-ma-nganh"><option value="">-- Chọn ngành --</option></select>
-              </div>
-              <div class="field">
-                <label>Tỉnh / Thành phố</label>
-                <input type="text" name="tinh_thanh" />
-              </div>
-            </div>
-            <div class="grid-4">
-              <div class="field">
-                <label>Năm thành lập</label>
-                <input type="number" name="nam_thanh_lap" min="1950" max="2030" />
-              </div>
-              <div class="field">
-                <label>Số năm hoạt động *</label>
-                <input type="number" name="so_nam_hoat_dong" min="0" />
-              </div>
-              <div class="field">
-                <label>Số tháng hoạt động *</label>
-                <input type="number" name="so_thang_hoat_dong" min="0" />
-              </div>
-              <div class="field">
-                <label>Số nhân sự</label>
-                <input type="number" name="so_nhan_su" min="0" />
-              </div>
-            </div>
-            <div class="field">
-              <label>Sử dụng Hóa đơn điện tử công khai *</label>
-              <select name="co_hoa_don_dien_tu">
-                <option value="">-- Chưa chọn --</option>
-                <option value="1">Có sử dụng (1)</option>
-                <option value="0">Chưa sử dụng (0)</option>
-              </select>
-            </div>
-            <div class="form-actions">
-              <button type="submit" class="btn btn-primary">Lưu Hồ sơ Pháp lý</button>
-            </div>
-          </form>
-        </div>
-
-        <!-- TAB 2: TÀI CHÍNH & THANH KHOẢN -->
-        <div id="tab-financial" class="tab-panel hidden">
-          <div class="panel-header">
-            <div>
-              <h3>2. Chỉ số Tài chính & Thanh khoản (<code>sme_financial_assessments</code>)</h3>
-              <p>Phục vụ tính đệm an toàn BTC, phát hiện thiếu hụt cơ cấu và xác định thời hạn cần giải ngân.</p>
-            </div>
-          </div>
-          <form id="form-financial" class="card-form">
-            <div class="grid-2">
-              <div class="field">
-                <label>Ngày chốt đánh giá (YYYY-MM-DD) *</label>
-                <input type="date" name="ngay_danh_gia" />
-              </div>
-              <div class="field">
-                <label>Phạm vi tư vấn sản phẩm *</label>
-                <select name="pham_vi_tu_van" id="sel-pham-vi"><option value="">-- Chọn phạm vi --</option></select>
-              </div>
-            </div>
-            <div class="grid-3">
-              <div class="field">
-                <label>Doanh thu 12 tháng gần nhất (VND) *</label>
-                <input type="number" name="doanh_thu_12_thang_vnd" min="0" step="1000" />
-              </div>
-              <div class="field">
-                <label>Chi phí vận hành tháng - OPEX (VND) *</label>
-                <input type="number" name="chi_phi_van_hanh_thang_vnd" min="0" step="1000" />
-              </div>
-              <div class="field">
-                <label>Ngân sách doanh thu tháng (VND)</label>
-                <input type="number" name="ngan_sach_doanh_thu_thang_vnd" min="0" step="1000" />
-              </div>
-            </div>
-            <div class="grid-3">
-              <div class="field">
-                <label>Biên lợi nhuận gộp (ví dụ 0.25 = 25%) *</label>
-                <input type="text" name="loi_nhuan_gop_pct" placeholder="0.2500" />
-              </div>
-              <div class="field">
-                <label>Tỷ lệ OPEX / Doanh thu (ví dụ 0.18 = 18%) *</label>
-                <input type="text" name="chi_phi_van_hanh_tren_doanh_thu" placeholder="0.1800" />
-              </div>
-              <div class="field">
-                <label>Tiền khả dụng đầu kỳ (VND) *</label>
-                <input type="number" name="tien_kha_dung_vnd" step="1000" />
-              </div>
-            </div>
-            <div class="grid-3">
-              <div class="field">
-                <label>Số ngày có thể tự xoay xở (0 hoặc 7) *</label>
-                <input type="number" name="so_ngay_co_the_tu_xoay" min="0" />
-              </div>
-              <div class="field">
-                <label>Ngày khoản chi trọng yếu</label>
-                <input type="date" name="ngay_chi_trong_yeu" />
-              </div>
-              <div class="field">
-                <label>Ngày thu vụ mùa dự kiến (nếu Nông nghiệp)</label>
-                <input type="date" name="ngay_thu_vu_du_kien" />
-              </div>
-            </div>
-            <div class="form-actions">
-              <button type="submit" class="btn btn-primary">Lưu Chỉ số Tài chính</button>
-            </div>
-          </form>
-        </div>
-
-        <!-- TAB 3: TÍN DỤNG, CIC & TSBĐ -->
-        <div id="tab-credit" class="tab-panel hidden">
-          <div class="panel-header">
-            <div>
-              <h3>3. Quan hệ Tín dụng, CIC & Tài sản bảo đảm (<code>sme_credit_collateral</code>)</h3>
-              <p>Dùng để sàng lọc điều kiện Phụ lục A (R02, R06–R10) và xác định hạn mức ứng trước theo nguồn tài sản.</p>
-            </div>
-          </div>
-          <form id="form-credit" class="card-form">
-            <div class="grid-3">
-              <div class="field">
-                <label>Thông tin CIC</label>
-                <div class="notice-info" style="margin:0;">Nhóm nợ CIC và tình trạng nợ quá hạn do ngân hàng tra cứu sau khi bạn đồng ý ủy quyền khi bấm <strong>Phân tích</strong>. Không cần nhập tay.</div>
-              </div>
-              <div class="field">
-                <label>Ngân hàng giao dịch chính *</label>
-                <input type="text" name="ngan_hang_chinh" placeholder="Ví dụ: VPBank, Vietcombank, ACB..." />
-              </div>
-            </div>
-            <div class="grid-4">
-              <div class="field">
-                <label>Dư nợ hiện hữu (VND)</label>
-                <input type="number" name="du_no_hien_huu_vnd" min="0" />
-              </div>
-              <div class="field">
-                <label>Tổng hạn mức đã cấp (VND)</label>
-                <input type="number" name="han_muc_tong_vnd" min="0" />
-              </div>
-              <div class="field">
-                <label>Hạn mức còn trống chưa dùng (VND) *</label>
-                <input type="number" name="han_muc_chua_dung_vnd" min="0" />
-              </div>
-              <div class="field">
-                <label>Lãi suất hạn mức hiện hữu (ví dụ 0.105) *</label>
-                <input type="text" name="lai_suat_han_muc_hien_huu" placeholder="0.0" />
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="field">
-                <label>Loại Tài sản bảo đảm *</label>
-                <select name="loai_tsbd" id="sel-loai-tsbd"><option value="">-- Chọn loại TSBĐ --</option></select>
-              </div>
-              <div class="field">
-                <label>Giá trị Tài sản bảo đảm (VND - bằng 0 nếu không có) *</label>
-                <input type="number" name="gia_tri_tsbd_vnd" min="0" />
-              </div>
-            </div>
-            <hr class="divider" />
-            <h4>Tổng nguồn tài trợ đối ứng chuyên biệt (nhập 0 nếu không áp dụng)</h4>
-            <div class="grid-4">
-              <div class="field">
-                <label>Công nợ phải thu đã xác nhận (VND) *</label>
-                <input type="number" name="cong_no_xac_nhan_vnd" min="0" />
-              </div>
-              <div class="field">
-                <label>Doanh thu sàn TMĐT chờ về (VND) *</label>
-                <input type="number" name="doanh_thu_san_cho_ve_vnd" min="0" />
-              </div>
-              <div class="field">
-                <label>Chi phí thực hiện đơn hàng mới (VND) *</label>
-                <input type="number" name="chi_phi_don_hang_vnd" min="0" />
-              </div>
-              <div class="field">
-                <label>Giá trị bộ chứng từ xuất khẩu (VND) *</label>
-                <input type="number" name="chung_tu_xuat_vnd" min="0" />
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="field">
-                <label>Người mua có mở chương trình tài trợ chuỗi (SCF)? *</label>
-                <select name="co_chuong_trinh_chuoi">
-                  <option value="0">Không (0)</option>
-                  <option value="1">Có (1)</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Có bộ chứng từ xuất khẩu hợp lệ? *</label>
-                <select name="co_bo_chung_tu_xuat">
-                  <option value="0">Không (0)</option>
-                  <option value="1">Có (1)</option>
-                </select>
-              </div>
-            </div>
-            <div class="form-actions">
-              <button type="submit" class="btn btn-primary">Lưu Thông tin Tín dụng & TSBĐ</button>
-            </div>
-          </form>
-        </div>
-
-        <!-- TAB 4: DÒNG TIỀN 26 TUẦN -->
-        <div id="tab-weekly" class="tab-panel hidden">
-          <div class="panel-header">
-            <div>
-              <h3>4. Dự báo Dòng tiền 26 tuần (<code>weekly_cashflow_forecasts</code>)</h3>
-              <p>Cần đủ 26 tuần liên tiếp kể từ Ngày đánh giá để tính đáy dòng tiền, nhu cầu vốn BTC và stress test.</p>
-            </div>
-          </div>
-
-          <div class="card-form" style="margin-bottom:16px;">
-            <h4>Tạo nhanh khung 26 tuần để chỉnh sửa</h4>
-            <div class="grid-4">
-              <div class="field">
-                <label>Thu kỳ vọng trung bình / tuần (VND)</label>
-                <input type="number" id="gen-inflow" value="900000000" min="0" step="1000000" />
-              </div>
-              <div class="field">
-                <label>Chi kỳ vọng trung bình / tuần (VND)</label>
-                <input type="number" id="gen-outflow" value="850000000" min="0" step="1000000" />
-              </div>
-              <div class="field">
-                <label>Các tuần chi đột biến (cách nhau dấu phẩy)</label>
-                <input type="text" id="gen-spike-weeks" placeholder="Ví dụ: 3,4,5" value="3,4" />
-              </div>
-              <div class="field">
-                <label>Chi cộng thêm ở tuần đột biến (VND)</label>
-                <input type="number" id="gen-spike-amt" value="1500000000" min="0" step="1000000" />
-              </div>
-            </div>
-            <div class="form-actions" style="justify-content:flex-start; gap:10px;">
-              <button type="button" id="btn-gen-weekly" class="btn btn-outline">Tạo bảng 26 tuần theo tham số trên</button>
-              <button type="button" id="btn-save-weekly" class="btn btn-primary">Lưu toàn bộ 26 tuần vào Database</button>
-            </div>
-          </div>
-
-          <div class="table-wrap">
-            <table class="data-table" id="weekly-table">
-              <thead>
-                <tr>
-                  <th>Tuần</th>
-                  <th>Từ ngày</th>
-                  <th>Đến ngày</th>
-                  <th>Số dư đầu (VND)</th>
-                  <th>Thu kỳ vọng (VND)</th>
-                  <th>Chi kỳ vọng (VND)</th>
-                  <th>Số dư cuối dự kiến (VND)</th>
-                </tr>
-              </thead>
-              <tbody id="weekly-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- TAB 5: CÔNG NỢ PHẢI THU, PHẢI TRẢ & ĐƠN HÀNG -->
-        <div id="tab-ar-orders" class="tab-panel hidden">
-          <div class="panel-header">
-            <div>
-              <h3>5. Công nợ (Phải thu, Phải trả) & Đơn hàng bán (<code>accounts_receivable</code>, <code>accounts_payable</code>, <code>sales_orders</code>)</h3>
-              <p>Chứng minh nguồn thu trả nợ định danh và theo dõi nghĩa vụ thanh toán nhà cung cấp.</p>
-            </div>
-          </div>
-
-          <div class="card-form" style="margin-bottom:20px;">
-            <div class="flex-between">
-              <h4>Danh sách Hóa đơn Phải thu (<code>accounts_receivable</code>)</h4>
-              <div style="display:flex; gap:8px;">
-                <button type="button" id="btn-add-ar" class="btn btn-outline">+ Thêm hóa đơn</button>
-                <button type="button" id="btn-save-ar" class="btn btn-primary">Lưu Công nợ phải thu</button>
-              </div>
-            </div>
-            <div class="table-wrap" style="margin-top:12px;">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Mã HĐ</th>
-                    <th>Khách hàng</th>
-                    <th>Phân loại</th>
-                    <th>Ngày thu dự kiến</th>
-                    <th>Còn phải thu (VND)</th>
-                    <th>Xác nhận CN</th>
-                    <th>Bộ CT Xuất</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody id="ar-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="card-form" style="margin-bottom:20px;">
-            <div class="flex-between">
-              <h4>Danh sách Hóa đơn Phải trả Nhà cung cấp (<code>accounts_payable</code>)</h4>
-              <div style="display:flex; gap:8px;">
-                <button type="button" id="btn-add-ap" class="btn btn-outline">+ Thêm khoản phải trả</button>
-                <button type="button" id="btn-save-ap" class="btn btn-primary">Lưu Công nợ phải trả</button>
-              </div>
-            </div>
-            <div class="table-wrap" style="margin-top:12px;">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Mã Bill</th>
-                    <th>Nhà cung cấp</th>
-                    <th>Hạn thanh toán</th>
-                    <th>Giá trị HĐ (VND)</th>
-                    <th>Đã trả (VND)</th>
-                    <th>Còn phải trả (VND)</th>
-                    <th>Trạng thái</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody id="ap-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="card-form">
-            <div class="flex-between">
-              <h4>Danh sách Hợp đồng / Đơn hàng chưa giao (<code>sales_orders</code>)</h4>
-              <div style="display:flex; gap:8px;">
-                <button type="button" id="btn-add-order" class="btn btn-outline">+ Thêm đơn hàng</button>
-                <button type="button" id="btn-save-orders" class="btn btn-primary">Lưu Đơn hàng</button>
-              </div>
-            </div>
-            <div class="table-wrap" style="margin-top:12px;">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Mã ĐH</th>
-                    <th>Khách hàng</th>
-                    <th>Ngày thu tiền dự kiến</th>
-                    <th>Giá trị HĐ (VND)</th>
-                    <th>Chi phí thực hiện (VND)</th>
-                    <th>Đã tạm ứng (VND)</th>
-                    <th>Nguồn tài trợ ĐH</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody id="orders-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <!-- TAB 6: GIẤY TỜ PHÁP LÝ -->
-        <div id="tab-docs" class="tab-panel hidden">
-          <div class="panel-header">
-            <div>
-              <h3>6. Danh mục Hồ sơ Pháp lý & Tài chính (<code>credit_file_items</code>)</h3>
-              <p>Đánh dấu các tài liệu doanh nghiệp hiện đã chuẩn bị sẵn sàng để đối chiếu với yêu cầu của RM.</p>
-            </div>
-          </div>
-          <div class="card-form">
-            <div id="docs-list" class="docs-checklist"></div>
-            <div class="form-actions">
-              <button type="button" id="btn-save-docs" class="btn btn-primary">Lưu Trạng thái Giấy tờ</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- TAB 7: KẾT QUẢ PHÂN TÍCH & CHẨN ĐOÁN -->
-        <div id="tab-analysis" class="tab-panel hidden">
-          <div class="panel-header flex-between">
-            <div>
-              <h3>7. Kết quả Phân tích Vốn lưu động & Chẩn đoán Hồ sơ</h3>
-              <p>Hàm <code>analyze_sme(sme_id)</code> đọc trực tiếp dữ liệu đã lưu trong Database của doanh nghiệp để đánh giá.</p>
-            </div>
-            <button type="button" id="btn-run-analyze" class="btn btn-accent">Chạy Phân tích mới nhất</button>
-          </div>
-
-          <!-- KHẨU VỊ RỦI RO & THIẾT LẬP TRỌNG SỐ -->
-          <div class="card-form ra-card" style="margin-bottom:16px;">
-            <div class="flex-between">
-              <div>
-                <h4 style="margin:0;">Thiết lập Khẩu vị rủi ro &amp; Trọng số chấm điểm (<code>Δ ∈ [−12, +12]</code>)</h4>
-                <span class="subtext">Nhập mong muốn bằng tiếng Việt (bộ phân loại 1-NN TF-IDF 72 mẫu chạy cục bộ) hoặc điều chỉnh thanh trượt trước khi bấm Phân tích.</span>
-              </div>
-              <span id="ra-mode-badge" class="tag tag-pass">Chế độ bình thường</span>
-            </div>
-
-            <div class="ra-grid">
-              <div>
-                <label class="ra-sub-label">Nhánh 1: Nhập ưu tiên hoặc tra cứu nhanh bằng tiếng Việt</label>
-                <div class="ra-chat-bar">
-                  <input type="text" id="ra-chat-input" maxlength="500" placeholder="Ví dụ: Tôi muốn giảm chi phí / Cần tiền về đúng hạn / Thiếu bao nhiêu tiền?" />
-                  <button type="button" id="btn-ra-send" class="btn btn-primary">Áp dụng</button>
-                </div>
-                <div class="chip-row" id="ra-sample-chips">
-                  <button type="button" class="chip" data-ra-msg="Tôi muốn giảm chi phí">Tôi muốn giảm chi phí</button>
-                  <button type="button" class="chip" data-ra-msg="Cần tiền về đúng hạn">Cần tiền về đúng hạn</button>
-                  <button type="button" class="chip" data-ra-msg="Giữ cân bằng không thiên bên nào">Cân bằng</button>
-                  <button type="button" class="chip" data-ra-msg="Thiếu bao nhiêu tiền?">Thiếu bao nhiêu tiền?</button>
-                  <button type="button" class="chip" data-ra-msg="Cho tôi biết công nợ">Tra cứu công nợ</button>
-                </div>
-                <div id="ra-advice-box" class="ra-advice hidden"></div>
-              </div>
-
-              <div>
-                <div class="flex-between">
-                  <label class="ra-sub-label">Nhánh 2: Chọn mức đặt sẵn hoặc kéo thanh trượt</label>
-                  <strong id="ra-delta-display">Δ = 0 (hiệu lực 0)</strong>
-                </div>
-                <div class="chip-row" style="margin-bottom:8px;">
-                  <button type="button" class="chip" data-ra-preset="-12">Ưu tiên chi phí (−12)</button>
-                  <button type="button" class="chip" data-ra-preset="0">Cân bằng (0)</button>
-                  <button type="button" class="chip" data-ra-preset="12">Ưu tiên đúng hạn (+12)</button>
-                </div>
-                <input type="range" id="ra-slider" min="-12" max="12" step="1" value="0" class="ra-slider" />
-                <div class="ra-scale">
-                  <span>−12 (Ưu tiên lãi/phí thấp)</span>
-                  <span>0</span>
-                  <span>+12 (Ưu tiên giải ngân kịp hạn)</span>
-                </div>
-              </div>
-            </div>
-
-            <div id="ra-weights-bars" class="ra-weights-grid"></div>
-          </div>
-
-          <div id="review-box"></div>
-
-          <div id="analysis-output" class="analysis-container">
-            <div class="empty-state">Bấm <strong>"Chạy Phân tích mới nhất"</strong> để hệ thống kiểm tra độ hoàn thiện hồ sơ và dòng tiền 26 tuần. Nếu hồ sơ đủ dữ liệu, phương án tài trợ sẽ được gửi chuyên viên ngân hàng (RM) xem xét trước khi hiển thị cho bạn.</div>
-          </div>
-        </div>
-      </section>
+  <dialog id="helpbox">
+    <div class="line">
+      <h2>Cách hoạt động của hệ thống</h2>
+      <button type="button" class="btn plain" id="dismiss">Đóng</button>
     </div>
-  </div>
+    <ol>
+      <li>Chọn một hồ sơ doanh nghiệp mẫu (hoặc đăng nhập/đăng ký tài khoản SME), chọn mục đích sử dụng vốn và đồng ý xử lý dữ liệu &amp; tra cứu CIC.</li>
+      <li>Xem dự báo dòng tiền 26 tuần, đáy dòng tiền, mức đệm an toàn và khả năng xoay vốn của doanh nghiệp.</li>
+      <li>Nhắn ưu tiên bằng tiếng Việt (1-NN TF-IDF 72 mẫu) hoặc kéo thanh trượt Rẻ hơn ↔ Nhanh hơn, xem thống kê ẩn danh rồi xác nhận trọng số để hệ thống xếp hạng &amp; chấm chéo 4 vai trò.</li>
+      <li>Doanh nghiệp theo dõi danh sách các gói vay kèm nhãn trạng thái duyệt, có thể gửi đề nghị giảm số tiền vay trong lúc chờ RM.</li>
+      <li>Chuyên viên RM (tài khoản <code>rm01</code>/<code>demo123</code> hoặc mã nhanh <code>DEMO2026</code>) xem tóm tắt nhanh, đối chiếu VPBank, chấm chéo, hỏi Trợ lý Chatbot/What-If và quyết định duyệt (nguyên bản hoặc chỉnh sửa), trả lại hoặc từ chối.</li>
+    </ol>
+    <p class="note">Tài khoản mẫu mặc định dùng mật khẩu <code>demo123</code> (hoặc mã mở nhanh RM: <code>DEMO2026</code>). Mọi phép tính dòng tiền, điểm số và cổng an toàn đều do Engine tất định thực hiện.</p>
+  </dialog>
 
-  <!-- VIEW 3: CỔNG CHUYÊN VIÊN NGÂN HÀNG (RM) -->
-  <div id="rm-view" class="portal-layout hidden">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="sme-badge rm-badge">RM</div>
-        <div>
-          <h2 id="rm-name">Chuyên viên ngân hàng</h2>
-          <span class="subtext">Cổng duyệt phương án vốn lưu động • Tài khoản: <strong id="rm-username"></strong></span>
-        </div>
-      </div>
-      <div class="topbar-right">
-        <button id="rm-btn-refresh" class="btn btn-outline">Tải lại danh sách</button>
-        <button id="rm-btn-logout" class="btn btn-outline">Đăng xuất</button>
-      </div>
-    </header>
-    <div class="rm-body">
-      <aside class="rm-queue">
-        <div class="field">
-          <label>Lọc theo trạng thái</label>
-          <select id="rm-filter">
-            <option value="">Tất cả</option>
-            <option value="cho_rm_duyet">Chờ duyệt</option>
-            <option value="rm_da_duyet">Đã duyệt</option>
-            <option value="can_bo_sung_ho_so">Yêu cầu bổ sung</option>
-            <option value="rm_tu_choi">Đã từ chối</option>
-          </select>
-        </div>
-        <div id="rm-queue-list" class="rm-queue-list"></div>
-      </aside>
-      <section id="rm-detail" class="rm-detail">
-        <div class="empty-state">Chọn một hồ sơ trong danh sách bên trái để xem phương án và quyết định.</div>
-      </section>
+  <dialog id="endbox">
+    <h2>Thu hồi đồng ý và đóng hồ sơ?</h2>
+    <p>Phiên đăng nhập hiện tại sẽ kết thúc và trạng thái đồng ý chia sẻ dữ liệu/CIC của phiên sẽ được thu hồi. Bạn có thể đăng nhập lại bất cứ lúc nào.</p>
+    <div class="row">
+      <button type="button" class="btn linebtn" id="cancelClose">Quay lại</button>
+      <button type="button" class="btn primary" id="end">Thu hồi và đóng</button>
     </div>
-  </div>
+  </dialog>
 
-  <!-- MODAL ĐỒNG Ý CHIA SẺ DỮ LIỆU & ỦY QUYỀN TRA CỨU CIC -->
-  <div id="consent-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="consent-title">
-    <div class="modal-box">
-      <h3 id="consent-title">Xác nhận trước khi phân tích hồ sơ</h3>
-      <p>Để ngân hàng đánh giá và tư vấn phương án vốn lưu động, doanh nghiệp cần đồng ý các nội dung sau:</p>
-      <label class="consent-item">
-        <input type="checkbox" id="consent-data" />
-        <span>Tôi đồng ý chia sẻ dữ liệu hồ sơ doanh nghiệp đã cung cấp cho ngân hàng để phục vụ thẩm định và tư vấn.</span>
-      </label>
-      <label class="consent-item">
-        <input type="checkbox" id="consent-cic" />
-        <span>Tôi đồng ý ủy quyền cho ngân hàng tra cứu thông tin tín dụng của doanh nghiệp tại Trung tâm Thông tin Tín dụng Quốc gia (CIC).</span>
-      </label>
-      <div id="consent-ra-summary" class="notice-info" style="margin:8px 0 0;"></div>
-      <div class="modal-actions">
-        <button type="button" id="consent-cancel" class="btn btn-outline">Hủy</button>
-        <button type="button" id="consent-confirm" class="btn btn-accent" disabled>Đồng ý &amp; Phân tích</button>
-      </div>
+  <dialog id="profileModal" class="wide-modal">
+    <div class="line">
+      <h2>Cập nhật dữ liệu hồ sơ doanh nghiệp</h2>
+      <button type="button" class="btn plain" id="closeProfileModal">Đóng ✕</button>
     </div>
-  </div>
+    <p class="muted">Dữ liệu lưu trực tiếp vào SQLite theo mã doanh nghiệp để Engine tính toán dòng tiền 26 tuần và sàng lọc Phụ lục A (R01–R10).</p>
+    <div class="edit-tabs" id="profileEditTabs"></div>
+    <div id="profileEditBody"></div>
+  </dialog>
 
   <script src="/static/app.js"></script>
 </body>

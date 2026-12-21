@@ -153,8 +153,30 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
     repayment_balance=next((x['balance_vnd'] for x in sim if x['principal_vnd']), '')
     delay_min=min((x['balance_vnd'] for x in delay),default='')
     delay_avg_str='|'.join(f'{rid}:{receipt_delays[rid]}d' for rid,_,_ in receipts if rid in receipt_delays) if delay_status=='SIMULATED' else ''
+    ar_by_id={r['invoice_id']:r for r in ar}
+    ord_by_id={r['order_id']:r for r in orders}
+    sources_detail=[]
+    for rid,d_dt,val_v in receipts:
+        if rid in ar_by_id:
+            s_kind='market' if ar_by_id[rid].get('phan_loai_khach')=='san_tmdt' else 'invoice'
+        elif rid in ord_by_id:
+            s_kind='order'
+        else:
+            s_kind='harvest'
+        sources_detail.append({'id':rid,'day':str(d_dt),'amount':val_v,'kind':s_kind})
+    start_w0=day(w[0]['ngay_bat_dau'])
+    delayed_beyond=bool(
+        delay_status=='SIMULATED'
+        and any(((d_dt+timedelta(days=receipt_delays.get(rid,0)))-start_w0).days//7>=26 for rid,d_dt,_ in receipts)
+    )
+    order_net_benefit=None
+    if p['nguon_tai_san']=='don_hang' and receipts:
+        matched_ord=next((ord_by_id[rid] for rid,_,_ in receipts if rid in ord_by_id),None)
+        if matched_ord:
+            gross_ord=max(0,n(matched_ord,'gia_tri_hop_dong_vnd')-n(matched_ord,'chi_phi_thuc_hien_vnd'))
+            order_net_benefit=gross_ord-cost
     tenor_note='Thời gian sử dụng vốn vượt kỳ hạn tối đa theo catalog (trong ngưỡng ≤ 1,5 lần); RM cần xác minh khả năng gia hạn hoặc quay vòng khoản vay.' if e['ky_han_toi_da_ngay']<e['so_ngay_su_dung_von']<=1.5*e['ky_han_toi_da_ngay'] else ''
-    e.update(baseline_pass=e['dat_danh_gia_so_bo'],dat_danh_gia_so_bo=int(not flags),safety_status=status,safety_blockers='|'.join(flags),repayment_sources='|'.join(f'{id}@{d}:{v}' for id,d,v in receipts),repayment_source_total_vnd=sum(v for _,_,v in receipts),repayment_total_vnd=total,post_min_balance_vnd=min((x['balance_vnd'] for x in sim),default=''),post_negative_weeks=sum(x['balance_vnd']<0 for x in sim) if sim else '',post_below_buffer_weeks=sum(x['balance_vnd']<buf for x in sim) if sim else '',repayment_week_balance_vnd=repayment_balance,stress_5pct_min_vnd=min((x['balance_vnd'] for x in stress),default=''),stress_delay14_min_vnd=delay_min,stress_delay_min_vnd=delay_min,delay_avg_days=delay_avg_str,delay_simulation_status=delay_status,delay_simulation_note=delay_note,stress_risk=int(any(x['balance_vnd']<0 for x in stress+delay)),tenor_extension_note=tenor_note,common_docs_missing=missing,product_docs_to_verify=DOCS[p['nguon_tai_san']],document_status='CONDITIONAL_DOCUMENTS_REQUIRED',loan_approved=0)
+    e.update(baseline_pass=e['dat_danh_gia_so_bo'],dat_danh_gia_so_bo=int(not flags),safety_status=status,safety_blockers='|'.join(flags),repayment_sources='|'.join(f'{id}@{d}:{v}' for id,d,v in receipts),repayment_sources_detail=sources_detail,repayment_source_total_vnd=sum(v for _,_,v in receipts),repayment_total_vnd=total,post_min_balance_vnd=min((x['balance_vnd'] for x in sim),default=''),post_negative_weeks=sum(x['balance_vnd']<0 for x in sim) if sim else '',post_below_buffer_weeks=sum(x['balance_vnd']<buf for x in sim) if sim else '',repayment_week_balance_vnd=repayment_balance,stress_5pct_min_vnd=min((x['balance_vnd'] for x in stress),default=''),stress_delay14_min_vnd=delay_min,stress_delay_min_vnd=delay_min,delay_avg_days=delay_avg_str,delay_simulation_status=delay_status,delay_simulation_note=delay_note,delayed_beyond=delayed_beyond,order_net_benefit_vnd=order_net_benefit,stress_risk=int(any(x['balance_vnd']<0 for x in stress+delay)),tenor_extension_note=tenor_note,common_docs_missing=missing,product_docs_to_verify=DOCS[p['nguon_tai_san']],document_status='CONDITIONAL_DOCUMENTS_REQUIRED',loan_approved=0)
     if e['stress_risk'] and not flags: e['safety_status']='CONDITIONAL_STRESS_MITIGATION_AND_RM_REVIEW'
     if p['nguon_tai_san']=='nong_san' and receipts:
         e['loai_nguon_tra_no']='vu_mua_uoc_tinh_tu_dong_tien'

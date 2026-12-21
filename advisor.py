@@ -108,8 +108,11 @@ def _numbers(obj: Any, acc: set[int] | None = None) -> set[int]:
     return acc
 
 
-# Trường định danh doanh nghiệp: không gửi cho dịch vụ AI bên ngoài (AI không cần chúng để giải thích).
-IDENTIFYING_KEYS = {'ten_doanh_nghiep', 'ma_so_thue_gia_lap', 'tinh_thanh', 'sme_id', 'case_id', 'username'}
+# Trường định danh doanh nghiệp hoặc dữ liệu giao diện cồng kềnh không cần gửi cho dịch vụ AI bên ngoài.
+IDENTIFYING_KEYS = {
+    'ten_doanh_nghiep', 'ma_so_thue_gia_lap', 'tinh_thanh', 'sme_id', 'case_id', 'username',
+    'sme_profile', 'weekly_26', 'cross_audit', 'all_offers', 'sensitivity',
+}
 
 
 def _strip_identifiers(obj: Any) -> Any:
