@@ -816,99 +816,6 @@
       </div>`;
   }
 
-  // ==================== KHỐI BẢNG GÓI VAY GẮN NHÃN CHO SME (GIỮ TỪ UI CŨ + ĐỒNG BỘ UI MỚI) ====================
-
-  function renderSmeLabeledPackages(snap, review) {
-    if (!snap) return '';
-    const st = (review && review.status) || 'cho_rm_duyet';
-    const [stText, stCls] = REVIEW_BADGE[st] || ['Đang xử lý', 'pending'];
-    const dv = snap.decision_view || {};
-    const rmSelected = (review && review.rm_edits && review.rm_edits.selected_code) || dv.selected || '';
-    const engineTop = snap.san_pham_engine_de_xuat || '';
-    const offers = snap.all_offers || snap.ranking || [];
-
-    const ai = state.aiAdvice && state.aiAdvice.ai ? state.aiAdvice.ai : null;
-    const aiMap = {};
-    if (ai && Array.isArray(ai.xep_hang)) {
-      ai.xep_hang.forEach((x) => { aiMap[x.ma_san_pham] = x; });
-    }
-
-    const rowsHtml = offers.map((p) => {
-      const tags = [];
-      if (st === 'rm_da_duyet' && rmSelected === p.ma_san_pham) {
-        tags.push(badge('RM khuyên dùng', 'rmpick'));
-      } else if (st === 'cho_rm_duyet' && engineTop === p.ma_san_pham) {
-        tags.push(badge('Đề xuất tạm thời #1', 'pending'));
-      } else if (engineTop === p.ma_san_pham) {
-        tags.push(badge('Đạt kiểm tra cơ sở', 'ok'));
-      }
-      if (p.rm_da_chinh) {
-        tags.push(badge('RM đã điều chỉnh số tiền', 'edited'));
-      }
-      if (p.nha_cung_cap === 'VPBank') {
-        tags.push(badge('VPBank', 'vpb'));
-      }
-      tags.push(badge(TIER_LABEL[p.nhom_phu] || 'Đủ ĐK', ''));
-
-      const bList = humanBlockers(p.safety_blockers);
-      const safetyCell = bList.length
-        ? `${badge('Vướng điều kiện', 'amber')}<small style="white-space:normal;max-width:250px">${esc(bList.join('; '))}</small>`
-        : badge(st === 'rm_da_duyet' && rmSelected === p.ma_san_pham ? 'Đã duyệt tư vấn' : 'Đạt an toàn cơ sở', 'ok');
-
-      const aiRow = aiMap[p.ma_san_pham];
-      return `<tr class="${rmSelected === p.ma_san_pham && st === 'rm_da_duyet' ? 'picked' : ''}">
-        <td><b>#${p.hang}</b></td>
-        <td style="white-space:normal;min-width:190px">
-          <b>${esc(p.ten_san_pham || p.ma_san_pham)}</b>
-          <small>${esc(p.ma_san_pham)} · ${esc(p.nha_cung_cap)}</small>
-          <div class="pkg-tags">${tags.join('')}</div>
-        </td>
-        <td>${cash(p.so_tien_tai_tro_vnd)}${p.thieu_von_vnd > 0 ? `<small>Chưa phủ: ${units(p.thieu_von_vnd)}</small>` : ''}</td>
-        <td>${pct(p.ty_le_dap_ung)}</td>
-        <td>${cash(p.chi_phi_uoc_tinh_vnd)}<small>${pct(p.lai_suat_nam)}/năm</small></td>
-        <td>${p.so_ngay_giai_ngan ?? '—'} ngày<small>${Number(p.kip_tien_do) ? 'Kịp hạn' : 'Trễ hạn chi'}</small></td>
-        <td><strong>${num(p.diem, 2)}</strong></td>
-        <td>${safetyCell}</td>
-        ${ai ? `<td style="white-space:normal;min-width:220px;text-align:left">${aiRow ? esc(aiRow.nhan_xet) : '—'}</td>` : ''}
-      </tr>`;
-    }).join('');
-
-    let aiSummaryHtml = '';
-    if (ai) {
-      const bc = ai.bao_cao || {};
-      aiSummaryHtml = `<div class="note" style="margin-top:14px">
-        <b>AI giải thích phương án:</b> ${esc(ai.tom_tat || '')}
-        ${bc.phuong_an_va_rui_ro ? `<p style="margin-top:6px">${esc(bc.phuong_an_va_rui_ro)}</p>` : ''}
-        ${(ai.giai_phap && ai.giai_phap.length) ? `<p style="margin-top:6px"><b>Gợi ý cải thiện:</b> ${esc(ai.giai_phap.map((g) => `${g.hanh_dong} (cho ${g.goi_muc_tieu})`).join(' · '))}</p>` : ''}
-      </div>`;
-    }
-
-    return `<section class="card sectiongap">
-      <div class="pkg-banner">
-        <div>
-          <p class="eyebrow">Danh sách phương án tài trợ được xếp hạng</p>
-          <h2>Các gói vay theo hồ sơ doanh nghiệp</h2>
-        </div>
-        <div class="row">
-          ${badge(`Trạng thái: ${stText}`, stCls)}
-          ${badge(`${offers.length} gói đủ điều kiện Phụ lục A`)}
-        </div>
-      </div>
-      <p class="muted">Các gói vay được gắn nhãn theo kết quả sàng lọc của hệ thống và trạng thái rà soát của chuyên viên RM. Thứ hạng, số tiền và chi phí do Engine tất định tính toán.</p>
-      ${offers.length
-        ? table(
-          ['Hạng', 'Gói vay & Nhãn', 'Số tiền tài trợ', 'Mức phủ', 'Lãi + phí', 'Giải ngân', 'Điểm', 'Trạng thái an toàn', ...(ai ? ['AI nhận xét'] : [])],
-          rowsHtml
-        )
-        : '<p class="note">Không phát sinh gói vay cần xếp hạng cho hồ sơ này (doanh nghiệp không cần vay thêm hoặc chưa có sản phẩm đạt Phụ lục A).</p>'}
-      ${offers.length ? `<div class="row" style="margin-top:10px">
-        <button type="button" class="btn linebtn small" data-act="ask-ai-advisor">${ai ? 'Cập nhật lời giải thích AI' : '✧ Nhờ AI giải thích các gói vay'}</button>
-        <small style="margin:0">Chỉ hiển thị cho doanh nghiệp tham khảo, không thay đổi thứ hạng hay số liệu.</small>
-      </div>` : ''}
-      ${aiSummaryHtml}
-    </section>`;
-  }
-
   // ==================== CÁC HÀM RENDER BÁO CÁO CHUNG CHO SME & RM ====================
 
   function rmEditsNoticeHtml(reviewOrSnap) {
@@ -1474,7 +1381,6 @@
         </section>` : ''}
       </div>
     </div>
-    ${renderSmeLabeledPackages(snap, review)}
     <details class="detail card sectiongap"><summary>Căn cứ và số liệu phân tích chi tiết</summary>${renderSummaryDetail(snap, false)}</details>`;
   }
 
@@ -1536,8 +1442,7 @@
       isRejected ? 'Chưa có khuyến nghị vay' : isReturned ? 'Cần bổ sung thông tin hồ sơ' : 'Chờ chuyên viên RM duyệt',
       state.smeId, fin.pham_vi_tu_van, prof.nganh || prof.ten_doanh_nghiep, state.purpose, 3
     )}
-      <div class="gridmain weightsgrid">
-        <section class="card">
+      <section class="card">
           <p class="eyebrow">Hồ sơ tư vấn · Mã ${esc(state.smeId)}</p>
           <h2>${isRejected ? 'Chuyên viên RM đã từ chối phương án này' : isReturned ? 'Chuyên viên RM đề nghị bổ sung hồ sơ' : 'Đã hoàn tất chấm chéo & gửi chuyên viên RM'}</h2>
           <p>${
@@ -1545,7 +1450,7 @@
               ? 'Dựa trên kết quả thẩm định sơ bộ, chuyên viên chưa khuyến nghị vay với cấu trúc hiện tại.'
               : isReturned
                 ? 'Hồ sơ cần cập nhật hoặc bổ sung thêm chứng từ/số liệu trước khi phát hành khuyến nghị chính thức.'
-                : 'Hệ thống đang tự động kiểm tra trạng thái phản hồi của chuyên viên RM mỗi 5 giây. Bạn có thể xem trước danh sách gói vay tạm thời bên dưới.'
+                : 'Hệ thống đang tự động kiểm tra trạng thái phản hồi của chuyên viên RM mỗi 5 giây. Kết quả tư vấn sẽ hiển thị tại đây ngay khi chuyên viên duyệt.'
           }</p>
           ${rev.ghi_chu_gui_sme ? `<div class="note ${isRejected ? 'amber' : ''}"><b>Ý kiến của chuyên viên (${esc(rev.rm_ho_ten || 'RM')}):</b><br>${esc(rev.ghi_chu_gui_sme)}</div>` : ''}
           ${kv('Nhu cầu vốn có đệm', cash(need))}
@@ -1555,18 +1460,7 @@
             <button type="button" class="btn linebtn" data-act="reopen-analysis">← Quay lại chỉnh trọng số / Phân tích lại</button>
             ${isReturned ? '<button type="button" class="btn primary" data-act="open-profile-modal">Cập nhật bổ sung hồ sơ</button>' : ''}
           </div>
-        </section>
-
-        <form id="quick-rm-unlock" class="card">
-          <p class="eyebrow">Chuyển vai nhanh (Demo)</p>
-          <h2>Mở Cổng Chuyên viên RM</h2>
-          <p>Nhập mã minh họa <span class="democode">DEMO2026</span> (hoặc mật khẩu <code>demo123</code> của tài khoản <code>rm01</code>) để chuyển sang góc nhìn của RM và duyệt ngay hồ sơ <b>${esc(state.smeId)}</b>.</p>
-          <label for="quick-rm-pw">Mã mở nhanh RM</label>
-          <input id="quick-rm-pw" type="password" value="DEMO2026" required autocomplete="off">
-          <button class="btn primary wide" type="submit">Mở bản nháp ở Cổng RM →</button>
-        </form>
-      </div>
-      ${renderSmeLabeledPackages(snap, rev)}
+      </section>
       ${traceHtml(state.events, state.smeId)}`;
   }
 
@@ -1815,7 +1709,6 @@
           <option value="rm_tu_choi" ${state.rmFilter === 'rm_tu_choi' ? 'selected' : ''}>Đã từ chối</option>
         </select>
         <button type="button" class="btn linebtn small" data-act="rm-refresh">Tải lại danh sách</button>
-        ${state.savedSmeToken ? '<button type="button" class="btn linebtn small" data-act="rm-back-to-sme">← Quay lại màn hình Doanh nghiệp</button>' : ''}
       </div>
     </div>`;
 
@@ -2463,19 +2356,6 @@
           state.events = res.events || state.events;
           render();
           notice('Đã gửi đề nghị điều chỉnh số tiền cho chuyên viên RM.');
-        } else if (id === 'quick-rm-unlock') {
-          const code = el('quick-rm-pw').value.trim();
-          const rmPw = code.toUpperCase() === 'DEMO2026' ? 'demo123' : code;
-          const lg = await apiFetch('/api/auth/login', {
-            method: 'POST',
-            body: JSON.stringify({ username: 'rm01', password: rmPw }),
-          }, '');
-          state.savedSmeToken = state.token;
-          sessionStorage.setItem('wc_saved_sme_token', state.token);
-          setAuthSession(lg.session_token, 'rm');
-          await loadRmPortalData(state.smeId);
-          render();
-          window.scrollTo(0, 0);
         } else if (id === 'rm-approve-form') {
           syncRmEditPreview(null);
           const rv = state.rmCase;
@@ -2630,12 +2510,6 @@
             }).catch(() => {});
             await enterStep2Priority();
             break;
-          case 'ask-ai-advisor': {
-            notice('Đang gọi AI Advisor phân tích các gói vay…');
-            state.aiAdvice = await apiFetch('/api/me/advise', { method: 'POST' });
-            render();
-            break;
-          }
           case 'print':
             window.print();
             break;
@@ -2652,20 +2526,6 @@
             await refreshRmQueue();
             render();
             break;
-          case 'rm-back-to-sme': {
-            const smeTok = state.savedSmeToken;
-            state.savedSmeToken = '';
-            sessionStorage.removeItem('wc_saved_sme_token');
-            setAuthSession(smeTok, 'sme');
-            await refreshSmeBundleFromServer();
-            await fetchSmeSnapshotQuiet();
-            state.step = 3;
-            state.panel = 'summary';
-            render();
-            startReviewPolling();
-            window.scrollTo(0, 0);
-            break;
-          }
           case 'rm-return': {
             const rv = state.rmCase;
             const code = el('rm-return-reason').value;
