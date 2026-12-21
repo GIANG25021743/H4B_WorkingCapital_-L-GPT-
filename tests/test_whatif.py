@@ -97,7 +97,7 @@ class WhatIfTests(unittest.TestCase):
         new_need = sim_expected['so_sanh']['nhu_cau_von_vnd']['gia_dinh']
 
         calls = [
-            {'overrides': {'weekly_adjustments': {'thu_pct_change': -0.10}}},
+            {'changes': [{'weekly': 'thu', 'pct': -10}]},  # AI chỉ chép số người dùng nói, code tính -10% -> -0,10
             {
                 # AI không tự viết số: dùng chỗ giữ chỗ, hệ thống điền giá trị từ kết quả engine
                 'tra_loi': '**Kết quả tính thử giả định:** Nhu cầu vốn mới là {{so_sanh_nhu_cau_von_vnd_gia_dinh}}.',
@@ -118,7 +118,7 @@ class WhatIfTests(unittest.TestCase):
 
     def test_chatbot_whatif_rejects_hallucinated_number_and_falls_back_to_engine(self) -> None:
         calls = [
-            {'overrides': {'tien_kha_dung_vnd': 5_000_000_000}},
+            {'changes': [{'field': 'tien_kha_dung_vnd', 'op': 'set', 'value': 5_000_000_000}]},
             {'tra_loi': 'Nhu cầu vốn là 999.888.777 đ', 'can_xac_minh': []},
             {'tra_loi': 'Nhu cầu vốn là 999.888.777 đ', 'can_xac_minh': []},
         ]

@@ -362,13 +362,19 @@ def is_whatif_question(q: str) -> bool:
     return bool(WHATIF_RE.search(q) or rm_is_whatif(q))
 
 
-def extract_overrides(q: str, snapshot: dict[str, Any] | None, history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """AI tách tham số giả định; AI không dùng được hoặc không tách được thì dùng regex của whatif.py."""
+def extract_overrides(
+    q: str, snapshot: dict[str, Any] | None, history: list[dict[str, Any]] | None = None,
+    sme_id: str = '', db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """AI chỉ chép con số người dùng nói và chọn phép tính; code tính giá trị mới từ hồ sơ (whatif_changes.py).
+
+    AI không dùng được, tách sai hoặc có số không truy được về câu hỏi thì dùng regex của whatif.py.
+    """
     overrides: dict[str, Any] = {}
-    if ai_enabled() and snapshot:
+    if ai_enabled() and snapshot and sme_id:
         try:
+            import whatif_changes
             from advisor import _strip_identifiers
-            from rm_chatbot import WHATIF_EXTRACT_PROMPT
 
             cf = _cf(snapshot)
             current = _strip_identifiers({
@@ -377,16 +383,8 @@ def extract_overrides(q: str, snapshot: dict[str, Any] | None, history: list[dic
                 'nhu_cau_von_vnd': cf.get('nhu_cau_von_btc_vnd'),
                 'muc_an_toan_vnd': cf.get('muc_an_toan_btc_vnd'),
             })
-            hist = _history_text(history)
-            prompt = (
-                WHATIF_EXTRACT_PROMPT
-                + '\nSỐ LIỆU HIỆN TẠI:\n' + json.dumps(current, ensure_ascii=False)
-                + ('\n\nLỊCH SỬ TRÒ CHUYỆN GẦN ĐÂY:\n' + hist if hist else '')
-                + '\n\nCÂU HỎI CỦA DOANH NGHIỆP: ' + q
-            )
-            ov = _model(prompt).get('overrides')
-            if isinstance(ov, dict):
-                overrides = ov
+            current_case = load_sme_bundle(sme_id, db_path=db_path)['raw_merged_case']
+            overrides = whatif_changes.extract_overrides(q, current_case, current, _history_text(history), _model)
         except Exception as exc:  # thiếu khóa, lỗi mạng, JSON hỏng: đều quay về regex
             if type(exc).__name__ != 'MissingApiKey':
                 logging.getLogger(__name__).exception('SME chatbot what-if extraction failed, falling back to regex')
@@ -562,7 +560,7 @@ def _whatif_answer(
     q: str, sme_id: str, snapshot: dict[str, Any] | None, db_path: Path | str,
     history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    overrides = extract_overrides(q, snapshot, history)
+    overrides = extract_overrides(q, snapshot, history, sme_id, db_path)
     if not overrides:
         return {'tra_loi': (
             'Mình chưa xác định được giả định bạn muốn thử. Bạn thử nêu cụ thể hơn, ví dụ:\n'

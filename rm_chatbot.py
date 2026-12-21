@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import Any
 
 import number_guard
+import whatif_changes
 import rm_faq
 import whatif
 from advisor import FORBIDDEN_PHRASES, MissingApiKey, _call_model, _numbers, _strip_identifiers, load_skill
-from storage.db import DEFAULT_DB_PATH
+from storage.db import DEFAULT_DB_PATH, load_sme_bundle
 
 RM_SKILL_DIR = Path(__file__).resolve().parent / 'analysis_skill' / 'rm'
 MAX_MODULES = 2
@@ -47,26 +48,6 @@ WHATIF_COND_RE = re.compile(
     r')',
     re.I,
 )
-
-WHATIF_EXTRACT_PROMPT = """Bạn trích xuất các tham số thay đổi giả định (what-if) từ câu hỏi của RM để hệ thống gọi engine tính toán lại.
-Chỉ trả JSON hợp lệ {"overrides": {...}}. Nếu câu hỏi không nêu thay đổi số liệu cụ thể nào, trả {"overrides": {}}.
-
-CÁC KHÓA HỢP LỆ TRONG "overrides" (chỉ điền khóa được yêu cầu thay đổi, đơn vị tiền là số nguyên VND, tỷ lệ là số thập phân ví dụ 0.25 cho 25%):
-- Hồ sơ: "so_nam_hoat_dong" (float), "so_thang_hoat_dong" (int), "co_hoa_don_dien_tu" (0|1)
-- Tài chính: "pham_vi_tu_van" ("thi_truong"|"chi_vpbank"), "doanh_thu_12_thang_vnd" (int), "loi_nhuan_gop_pct" (float), "chi_phi_van_hanh_tren_doanh_thu" (float), "chi_phi_van_hanh_thang_vnd" (int), "tien_kha_dung_vnd" (int), "so_ngay_co_the_tu_xoay" (int), "ngay_chi_trong_yeu" ("YYYY-MM-DD")
-- Tín dụng & TSBĐ: "nhom_no_cic" (1..5), "no_qua_han" (0|1), "ngan_hang_chinh" (str), "du_no_hien_huu_vnd" (int), "han_muc_tong_vnd" (int), "han_muc_chua_dung_vnd" (int), "lai_suat_han_muc_hien_huu" (float), "loai_tsbd" ("khong"|"bat_dong_san"|"may_moc"|"so_tiet_kiem"|"hang_ton"|"dat_nong_nghiep"|"kho_nong_san"), "gia_tri_tsbd_vnd" (int), "cong_no_xac_nhan_vnd" (int), "doanh_thu_san_cho_ve_vnd" (int), "chi_phi_don_hang_vnd" (int), "chung_tu_xuat_vnd" (int), "co_chuong_trinh_chuoi" (0|1), "co_bo_chung_tu_xuat" (0|1)
-- Khẩu vị rủi ro: "delta_risk" (int từ -12 đến 12; ví dụ -12 khi ưu tiên giảm chi phí/lãi thấp, 0 cân bằng, 12 khi ưu tiên giải ngân nhanh/đúng hạn)
-- Điều chỉnh dòng tiền 26 tuần: "weekly_adjustments": {
-    "thu_pct_change": float (ví dụ -0.10 nếu thu giảm 10%, 0.15 nếu thu tăng 15%),
-    "chi_pct_change": float (ví dụ 0.05 nếu chi tăng 5%),
-    "weeks": [int] (tùy chọn, mặc định cả 26 tuần),
-    "week_overrides": [{"tuan": int, "thu_ky_vong_vnd": int?, "chi_ky_vong_vnd": int?, "thu_delta_vnd": int?, "chi_delta_vnd": int?}]
-  }
-
-LƯU Ý:
-- Quy đổi tiền Việt chính xác: 1 tỷ = 1000000000, 1 triệu = 1000000.
-- Nếu RM nói "tăng thêm X" hoặc "giảm đi X" so với số hiện tại của một trường (ví dụ tiền khả dụng, doanh thu, TSBĐ), hãy dựa vào SỐ LIỆU HIỆN TẠI bên dưới để tính giá trị mục tiêu; riêng điều chỉnh theo tuần dùng "thu_delta_vnd" / "chi_delta_vnd".
-"""
 
 WHATIF_UNCLEAR = (
     'Tôi nhận thấy bạn muốn tính thử giả định nhưng chưa xác định rõ chỉ tiêu và mức thay đổi. '
@@ -162,7 +143,10 @@ def extract_whatif_overrides(
     question: str,
     snapshot: dict[str, Any],
     history: list[dict[str, Any]] | None = None,
+    sme_id: str = '',
+    db_path: Path | str = DEFAULT_DB_PATH,
 ) -> dict[str, Any]:
+    """AI chỉ chép con số RM nói và chọn phép tính; code tính giá trị mới từ hồ sơ hiện tại (xem whatif_changes.py)."""
     current = _strip_identifiers({
         'sme_summary': snapshot.get('sme_summary') or {},
         'ho_so_tin_dung': snapshot.get('ho_so_tin_dung') or {},
@@ -170,16 +154,9 @@ def extract_whatif_overrides(
         'nhu_cau_von_vnd': snapshot.get('nhu_cau_von_vnd'),
         'muc_an_toan_vnd': snapshot.get('muc_an_toan_vnd'),
     })
+    current_case = load_sme_bundle(sme_id, db_path=db_path)['raw_merged_case'] if sme_id else {}
     hist = '\n'.join(f"{h['role']}: {h['text']}" for h in _clean_history(history))
-    prompt = (
-        WHATIF_EXTRACT_PROMPT
-        + '\nSỐ LIỆU HIỆN TẠI:\n' + json.dumps(current, ensure_ascii=False)
-        + ('\n\nLỊCH SỬ TRÒ CHUYỆN GẦN ĐÂY:\n' + hist if hist else '')
-        + '\n\nCÂU HỎI CỦA RM: ' + question
-    )
-    out = _call_model(prompt)
-    ov = out.get('overrides')
-    return ov if isinstance(ov, dict) else {}
+    return whatif_changes.extract_overrides(question, current_case, current, hist, _call_model)
 
 
 def check_answer(out: dict[str, Any], allowed_data: Any) -> list[str]:
@@ -304,7 +281,7 @@ def _whatif_answer(
     ai_available = True
     overrides: dict[str, Any] = {}
     try:
-        overrides = extract_whatif_overrides(question, snapshot, history)
+        overrides = extract_whatif_overrides(question, snapshot, history, sme_id, db_path)
     except MissingApiKey:
         ai_available = False
     except Exception:
