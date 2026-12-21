@@ -127,7 +127,13 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
             if sum(v for _,_,v in receipts)<total: flags.append('NAMED_SOURCE_INSUFFICIENT')
             sim=simulate(w,disb,repay,amount,cost)
             stress=simulate(w,disb,repay,amount,cost,shock=True)
-            if receipts:
+            fixed_delay=int(c.get('whatif_tra_cham_ngay') or 0)  # what-if: mọi khoản thu trả nợ về trễ đúng số ngày này
+            if receipts and fixed_delay:
+                receipt_delays={rid:fixed_delay for rid,_,_ in receipts}
+                delay=simulate(w,disb,repay,amount,cost,receipts=receipts,delay_days=receipt_delays)
+                delay_status='SIMULATED'
+                delay_note=''
+            elif receipts:
                 inv_cust={r['invoice_id']:r.get('customer_id','') for r in ar}
                 avg_delays=customer_avg_delays(ar)
                 missing_hist=[]

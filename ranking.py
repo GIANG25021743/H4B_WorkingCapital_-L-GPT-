@@ -171,6 +171,11 @@ def build_ranking_from_result(r: dict[str, Any]) -> dict[str, Any]:
         'profile_audit': {
             k: r['profile_audit'][k]
             for k in ('completeness_pct', 'missing_critical_items', 'weakness_and_warning_items')
+        } | {
+            'giay_to': {
+                'co_san': (r['profile_audit'].get('section_status', {}).get('credit_file_items') or {}).get('available_count'),
+                'thieu': (r['profile_audit'].get('section_status', {}).get('credit_file_items') or {}).get('missing_count'),
+            },
         },
         'ho_so_chung_con_thieu': r['recommendation_draft']['ho_so_chung_con_thieu'],
         'nguon_tra_no_engine': r['recommendation_draft'].get('repayment_sources', ''),

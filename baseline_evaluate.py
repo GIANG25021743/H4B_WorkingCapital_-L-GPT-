@@ -46,6 +46,7 @@ def evaluate(c,p,s=None,w=None,ar=None,orders=None,db_path=DEFAULT_DB_PATH,delta
         if s['ngay_phuc_hoi_muc_an_toan']: repayment=day(s['ngay_phuc_hoi_muc_an_toan']); ref='weekly_cashflow_forecast:tuan_'+str(s['tuan_phuc_hoi_muc_an_toan_sau_day']); source_kind='dong_tien_du_bao'; note='Ngày phục hồi dòng tiền, chưa xác nhận khoản thu cụ thể.'
         else: note='Chưa phục hồi mức an toàn trong 26 tuần.'
     days=max(7,((repayment or horizon)-disb).days); maxdays=n(p,'ky_han_toi_da_ngay'); rate=dec(c,'lai_suat_han_muc_hien_huu') if src=='han_muc_hien_huu' else (dec(p,'lai_suat_nam_toi_thieu')+(dec(p,'lai_suat_nam_toi_da')-dec(p,'lai_suat_nam_toi_thieu'))*min(Decimal(1),{1:Decimal('.15'),2:Decimal('.55'),3:Decimal('.85')}.get(n(c,'nhom_no_cic'),Decimal(1))+(Decimal('.1') if n(c,'so_nam_hoat_dong')<3 else Decimal(0)))).quantize(Decimal('.0001'),rounding=ROUND_HALF_UP)
+    rate=max(Decimal(0),rate+Decimal(str(c.get('whatif_lai_suat_delta_pt') or 0))/100)  # what-if: lãi suất đổi x điểm phần trăm
     fee_rate=dec(p,'phi_khoan_vay_pct')
     cost=int((Decimal(amount)*(rate*days/365+fee_rate)).quantize(Decimal('1'),rounding=ROUND_HALF_UP)); interest_vnd=int((Decimal(amount)*rate*days/365).quantize(Decimal('1'),rounding=ROUND_HALF_UP)); fee_vnd=cost-interest_vnd; coverage=amount/need if need else 0
     left=(critical-now).days

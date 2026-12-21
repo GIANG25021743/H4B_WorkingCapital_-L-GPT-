@@ -88,6 +88,28 @@ def _blockers_text(raw: Any) -> str:
     return '; '.join(BLOCKER_TEXT.get(b, b) for b in items) if items else 'không bị chặn'
 
 
+def _docs_text(d: dict[str, Any]) -> str:
+    """Số giấy tờ pháp lý/tài chính còn thiếu, tách riêng khỏi % dữ liệu hồ sơ."""
+    names = _split(d.get('ho_so_chung_con_thieu'))
+    gt = (d.get('profile_audit') or {}).get('giay_to') or {}
+    thieu, co_san = gt.get('thieu'), gt.get('co_san')
+    if thieu is None:
+        thieu = len(names)
+    total = thieu + co_san if isinstance(thieu, int) and isinstance(co_san, int) else None
+    if not thieu:
+        return 'Giấy tờ pháp lý và tài chính: không thiếu giấy tờ nào' + (f' ({co_san}/{total} đã có)' if total else '') + '.'
+    frac = f'{thieu}/{total}' if total else str(thieu)
+    return f'Giấy tờ pháp lý và tài chính: còn thiếu {frac}' + (f' ({"; ".join(names)})' if names else '') + '.'
+
+
+def _data_and_docs(d: dict[str, Any]) -> str:
+    audit = d.get('profile_audit') or {}
+    return (
+        f"Dữ liệu hồ sơ đã nhập đạt {audit.get('completeness_pct', '—')}% (điểm đầy đủ các phần dữ liệu, không thay cho việc đủ giấy tờ). "
+        + _docs_text(d)
+    )
+
+
 def _rows(d: dict[str, Any]) -> list[dict[str, Any]]:
     return d.get('ranking') or []
 
@@ -335,7 +357,7 @@ def cic_tin_dung(d: dict[str, Any], q: str) -> Result:
 
 def ho_so_thieu(d: dict[str, Any], q: str) -> Result:
     audit = d.get('profile_audit') or {}
-    lines = [f"**Hồ sơ hoàn thiện {audit.get('completeness_pct', '—')}%.**"]
+    lines = [f"**{_data_and_docs(d)}**"]
     missing = audit.get('missing_critical_items') or []
     weak = audit.get('weakness_and_warning_items') or []
     if missing:
@@ -344,8 +366,6 @@ def ho_so_thieu(d: dict[str, Any], q: str) -> Result:
     if weak:
         lines.append('Điểm cần củng cố:')
         lines += [f"- {w.get('message')}" for w in weak]
-    if d.get('ho_so_chung_con_thieu'):
-        lines.append("Giấy tờ chung còn thiếu: " + "; ".join(_split(d["ho_so_chung_con_thieu"])) + ".")
     docs = sorted({x for r in _rows(d) for x in _split(r.get('product_docs_to_verify'))})
     if docs:
         lines.append('Chứng từ sản phẩm RM cần xác minh: ' + '; '.join(docs) + '.')
@@ -358,12 +378,25 @@ def nen_duyet(d: dict[str, Any], q: str) -> Result:
     rows = _rows(d)
     pros: list[str] = []
     cons: list[str] = []
-    if d.get('ket_luan_an_toan') == 'co_phuong_an_an_toan':
+    top = rows[0] if rows else None
+    docs_missing = bool(_split(d.get('ho_so_chung_con_thieu')))
+    headline = ''
+    if d.get('ket_luan_an_toan') == 'co_phuong_an_an_toan' and top:
+        conds = []
+        if top.get('stress_risk'):
+            conds.append('stress test cho thấy nguy cơ thiếu hụt dòng tiền, cần phương án giảm thiểu')
+        if docs_missing:
+            conds.append('còn thiếu giấy tờ pháp lý và tài chính')
+        if conds:
+            headline = f"**Gói #{top.get('hang', 1)} {top['ma_san_pham']}: đạt có điều kiện.** Không vướng cờ chặn an toàn, nhưng " + '; '.join(conds) + '.'
+        else:
+            headline = f"**Gói #{top.get('hang', 1)} {top['ma_san_pham']}: đạt.** Không vướng cờ chặn an toàn."
+        pros.append('Không vướng cờ chặn an toàn.')
+    elif d.get('ket_luan_an_toan') == 'co_phuong_an_an_toan':
         pros.append('Hệ thống xác định có phương án an toàn.')
     else:
         cons.append(f'Kết luận hệ thống: {_verdict(d)}.')
-    if rows:
-        top = rows[0]
+    if top:
         if top['nhom_phu'] == 'A_phu_tu_70':
             pros.append(f"Gói {top['ma_san_pham']} phủ {pct(top['ty_le_dap_ung'])} nhu cầu vốn ({vnd(top['so_tien_tai_tro_vnd'])}).")
         else:
@@ -382,9 +415,9 @@ def nen_duyet(d: dict[str, Any], q: str) -> Result:
     elif c.get('nhom_no_cic') in (1, 2, '1', '2'):
         pros.append(f"CIC nhóm {c.get('nhom_no_cic')}, không nợ quá hạn.")
     audit = d.get('profile_audit') or {}
-    if audit.get('missing_critical_items') or audit.get('weakness_and_warning_items'):
-        cons.append(f"Hồ sơ hoàn thiện {audit.get('completeness_pct', '—')}%, còn mục thiếu hoặc yếu.")
-    lines = ['**Điểm ủng hộ:**'] + ([f'- {p}' for p in pros] or ['- (chưa có)'])
+    if audit.get('missing_critical_items') or audit.get('weakness_and_warning_items') or docs_missing:
+        cons.append(_data_and_docs(d))
+    lines = ([headline] if headline else []) + ['**Điểm ủng hộ:**'] + ([f'- {p}' for p in pros] or ['- (chưa có)'])
     lines += ['**Điểm cần cân nhắc:**'] + ([f'- {c}' for c in cons] or ['- (chưa có)'])
     lines.append('**Quyết định thuộc về RM.** Có thể duyệt (kèm dặn chứng từ), yêu cầu bổ sung hồ sơ, hoặc từ chối kèm lý do.')
     return _res('\n'.join(lines), ['Đối chiếu chứng từ gốc và nguồn trả nợ trước khi duyệt.'])

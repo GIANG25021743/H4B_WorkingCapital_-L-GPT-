@@ -37,6 +37,9 @@ Mỗi phần tử có một trong ba dạng:
    - Chỉ tiêu dạng chọn (phạm vi tư vấn, loại tài sản bảo đảm, cờ có/không, nhóm CIC, ngày): chỉ dùng op "set".
 2. Thay đổi thu hoặc chi của nhiều tuần theo phần trăm: {"weekly": "thu"|"chi", "pct": <số có dấu, âm là giảm>, "weeks": [<số tuần>]} (bỏ "weeks" nếu áp dụng cả 26 tuần).
 3. Thay đổi thu hoặc chi của MỘT tuần: {"week": <số tuần>, "target": "thu"|"chi", "op": "set"|"add"|"sub", "value": <số tiền đồng>}
+4. Kịch bản khách trả chậm hoặc lãi suất vay đổi: {"scenario": "tra_cham_ngay"|"lai_suat_delta_pt", "value": <số>}
+   - tra_cham_ngay: số ngày khách trả chậm (dương), ví dụ "khách trả chậm 30 ngày" là 30.
+   - lai_suat_delta_pt: lãi suất vay đổi bao nhiêu điểm phần trăm, có dấu (giảm 1% là -1, tăng 0,5% là 0.5).
 """
 
 
@@ -203,8 +206,17 @@ def resolve_changes(changes: Any, question: str, current_case: dict[str, Any]) -
                 item[f'{side}_ky_vong_vnd'] = int(v)
             else:
                 item[f'{side}_delta_vnd'] = int(v if op == 'add' else -v)
+        elif 'scenario' in ch:
+            name = str(ch['scenario'])
+            if name not in ('tra_cham_ngay', 'lai_suat_delta_pt'):
+                raise ValueError(f'kịch bản không hợp lệ: {name}')
+            if name in overrides:
+                raise ValueError(f'{name}: khai báo hai lần')
+            v = _as_decimal(ch.get('value'), name)
+            _traceable(v, known, name)
+            overrides[name] = int(v) if name == 'tra_cham_ngay' else float(v)
         else:
-            raise ValueError('thay đổi phải có field, weekly hoặc week')
+            raise ValueError('thay đổi phải có field, weekly, week hoặc scenario')
 
     if weekly or week_items:
         wa: dict[str, Any] = dict(weekly)

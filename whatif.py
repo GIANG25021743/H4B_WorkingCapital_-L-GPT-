@@ -231,7 +231,7 @@ def apply_overrides(bundle: dict[str, Any], overrides: dict[str, Any]) -> tuple[
                     r['thu_ky_vong_vnd'] = str(new_v)
                     if idx < len(weekly_tbl):
                         weekly_tbl[idx]['thu_ky_vong_vnd'] = new_v
-                    applied.append(f'Thu tuần {wk}: {_vnd(old_v)} -> {_vnd(new_v)} ({delta:+,} đ)')
+                    applied.append(f'Thu tuần {wk}: {_vnd(old_v)} -> {_vnd(new_v)} ({format(delta, '+,').replace(',', '.')} đ)')
 
                 if item.get('chi_ky_vong_vnd') is not None:
                     old_v = int(r['chi_ky_vong_vnd'])
@@ -247,7 +247,22 @@ def apply_overrides(bundle: dict[str, Any], overrides: dict[str, Any]) -> tuple[
                     r['chi_ky_vong_vnd'] = str(new_v)
                     if idx < len(weekly_tbl):
                         weekly_tbl[idx]['chi_ky_vong_vnd'] = new_v
-                    applied.append(f'Chi tuần {wk}: {_vnd(old_v)} -> {_vnd(new_v)} ({delta:+,} đ)')
+                    applied.append(f'Chi tuần {wk}: {_vnd(old_v)} -> {_vnd(new_v)} ({format(delta, '+,').replace(',', '.')} đ)')
+
+    # Kịch bản không thuộc hồ sơ: lãi suất đổi x điểm %, mọi khoản thu trả nợ về trễ N ngày (engine đọc qua khóa whatif_*)
+    case_eng = sim['engine_inputs']['case']
+    if overrides.get('lai_suat_delta_pt') is not None:
+        d = overrides['lai_suat_delta_pt']
+        if isinstance(d, bool) or not isinstance(d, (int, float)) or not -20 <= d <= 20 or d == 0:
+            raise ValueError(f'lai_suat_delta_pt phải là số khác 0 trong [-20, +20] điểm phần trăm: {d}')
+        case_eng['whatif_lai_suat_delta_pt'] = str(d)
+        applied.append(f'Lãi suất vay (mọi gói): {d:+g} điểm phần trăm (không thấp hơn 0%)')
+    if overrides.get('tra_cham_ngay') is not None:
+        d = overrides['tra_cham_ngay']
+        if isinstance(d, bool) or not isinstance(d, (int, float)) or int(d) != d or not 1 <= d <= 180:
+            raise ValueError(f'tra_cham_ngay phải là số ngày nguyên trong [1, 180]: {d}')
+        case_eng['whatif_tra_cham_ngay'] = str(int(d))
+        applied.append(f'Khách trả chậm: mọi khoản thu dùng trả nợ về trễ {int(d)} ngày')
 
     if not applied:
         raise ValueError('Chưa có tham số thay đổi giả định hợp lệ nào được áp dụng.')
@@ -259,6 +274,7 @@ def _compact_top(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         'hang', 'ma_san_pham', 'nha_cung_cap', 'nhom_phu', 'diem',
         'so_tien_tai_tro_vnd', 'ty_le_dap_ung', 'chi_phi_uoc_tinh_vnd',
         'safety_status', 'safety_blockers', 'stress_risk',
+        'lai_suat_nam', 'stress_delay_min_vnd', 'delay_simulation_status', 'delayed_beyond',
     )
     return [{k: r.get(k) for k in keys} for r in (rows or [])[:TOP_N]]
 
@@ -498,8 +514,33 @@ def parse_whatif_from_text(question: str) -> dict[str, Any]:
         if amt is not None and 1 <= wk <= 26:
             delta = amt if verb in ('tăng', 'thêm') else -amt
             week_ovs.append({'tuan': wk, f'{kind}_delta_vnd': delta})
+    # 9b. Thứ tự "tuần N thu/chi thêm/giảm X" (ví dụ "tuần 4 thu thêm 3 tỷ", "tuần 6 chi giảm 200 triệu")
+    seen = {(o['tuan'], k) for o in week_ovs for k in ('thu', 'chi') if f'{k}_delta_vnd' in o}
+    for m in re.finditer(
+        r'tuần\s*(\d{1,2})[^.,;?\n]{0,15}?\b(thu|chi)\s*(?:được\s*|thêm\s*|tăng\s*|giảm\s*|bớt\s*)*'
+        r'(thêm|tăng|giảm|bớt|mất)\s*(?:đi\s*)?[^.,;?\n]{0,10}?(\d[\d.,]*\s*(?:tỷ|ty|tỉ|triệu|trieu|tr))',
+        q,
+    ):
+        wk, kind, verb = int(m.group(1)), m.group(2), m.group(3)
+        amt = _parse_vnd(m.group(4))
+        if amt is not None and 1 <= wk <= 26 and (wk, kind) not in seen:
+            seen.add((wk, kind))
+            week_ovs.append({'tuan': wk, f'{kind}_delta_vnd': amt if verb in ('thêm', 'tăng') else -amt})
     if week_ovs:
         wa['week_overrides'] = week_ovs
+
+    # 9c. Khách trả chậm N ngày / lãi suất tăng giảm x%
+    m = re.search(r'(?:chậm|trễ|muộn|dời|lùi|hoãn)[^.,;?\n]{0,25}?(\d{1,3})\s*ngày', q)
+    if m and 1 <= int(m.group(1)) <= 180:
+        ov['tra_cham_ngay'] = int(m.group(1))
+    m = (
+        re.search(r'lãi suất[^.,;?\n]{0,25}?(tăng|giảm)\s*(?:thêm\s*|đi\s*)?(\d+(?:[.,]\d+)?)\s*(?:%|điểm|đpt|pt)', q)
+        or re.search(r'(tăng|giảm)\s*lãi suất[^.,;?\n]{0,20}?(\d+(?:[.,]\d+)?)\s*(?:%|điểm|đpt|pt)', q)
+    )
+    if m:
+        pts = float(m.group(2).replace(',', '.'))
+        if 0 < pts <= 20:
+            ov['lai_suat_delta_pt'] = pts if m.group(1) == 'tăng' else -pts
 
     # 10. Điều chỉnh khẩu vị rủi ro Δ ∈ [-12, +12]
     m_delta = re.search(r'(?:delta|δ|Δ)\s*(?:=|là|la|bằng|bang|về|ve)?\s*([+-]?\d{1,2})\b', question, re.I)
@@ -550,6 +591,22 @@ def format_whatif_deterministic(sim_out: dict[str, Any]) -> dict[str, Any]:
         lines.append(f'- **Top phương án giả định ({ss["so_goi_xep_hang"]["gia_dinh"]} gói hợp lệ):** {top_txt}.')
     else:
         lines.append('- **Top phương án giả định:** không có gói nào được xếp hạng.')
+
+    if top_sim:
+        goc = {p['ma_san_pham']: p for p in ss['top_3_goc']}.get(top_sim[0]['ma_san_pham'])
+        t = top_sim[0]
+        if goc and any(k in ' '.join(ss['thay_doi_ap_dung']) for k in ('Lãi suất vay', 'Khách trả chậm')):
+            parts = [f"chi phí vay ước tính {_vnd(goc['chi_phi_uoc_tinh_vnd'])} → **{_vnd(t['chi_phi_uoc_tinh_vnd'])}**"]
+            if t.get('stress_delay_min_vnd') not in (None, ''):
+                old = goc.get('stress_delay_min_vnd')
+                parts.append(
+                    f"số dư thấp nhất khi thu trễ {_vnd(old) if old not in (None, '') else 'chưa đủ dữ liệu'} → **{_vnd(t['stress_delay_min_vnd'])}**"
+                )
+            elif t.get('delay_simulation_status') == 'INSUFFICIENT_DATA':
+                parts.append('chưa đủ dữ liệu nguồn thu để mô phỏng thu trễ')
+            lines.append(f"- **Gói #{t['hang']} {t['ma_san_pham']}:** " + '; '.join(parts) + '.')
+            if t.get('delayed_beyond'):
+                lines.append('- **Lưu ý:** có khoản thu bị đẩy ra ngoài khung 26 tuần, số dư thấp nhất chưa phản ánh phần này.')
 
     if ss['goi_moi_dat_dieu_kien']:
         lines.append('- **Gói mới đạt điều kiện (trước đó bị loại):** ' + ', '.join(ss['goi_moi_dat_dieu_kien']) + '.')

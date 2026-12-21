@@ -43,6 +43,7 @@ WHATIF_COND_RE = re.compile(
     r'\bnếu\b[^?\n]{0,90}\b('
     r'tăng|giảm|thêm|bớt|đổi|thay đổi|xuống|lên|đạt|có thêm|bổ sung|'
     r'không còn|hết nợ quá hạn|xóa nợ quá hạn|chuyển sang|đưa về|bằng\s+\d|'
+    r'chậm|trễ|muộn|dời|lùi|hoãn|'
     r'cic\s*(?:nhóm|về|là)?\s*[1-5]|tuần\s*\d{1,2}|'
     r'khẩu vị|trọng số|delta|ưu tiên'
     r')',
@@ -56,7 +57,9 @@ WHATIF_UNCLEAR = (
     '- "Nếu doanh thu 12 tháng đạt 25 tỷ thì gói nào đạt?"\n'
     '- "Giả sử thu giảm 10% cả 26 tuần thì nhu cầu vốn là bao nhiêu?"\n'
     '- "Nếu tuần 5 giảm chi 200 triệu thì đáy dòng tiền thay đổi thế nào?"\n'
-    '- "Nếu CIC nhóm 1 và không còn nợ quá hạn thì có gói nào đạt không?"'
+    '- "Nếu CIC nhóm 1 và không còn nợ quá hạn thì có gói nào đạt không?"\n'
+    '- "Nếu khách trả chậm 30 ngày thì sao?"\n'
+    '- "Giả sử lãi suất giảm 1%"'
 )
 
 STYLE = """Bạn là trợ lý nghiệp vụ cho chuyên viên quan hệ khách hàng (RM) tại ngân hàng. Viết tiếng Việt, dễ hiểu.
@@ -88,6 +91,11 @@ AI_DOWN = (
     'Dịch vụ AI tạm thời không phản hồi nên tôi chưa trả lời được câu hỏi mở này. '
     'Bạn có thể thử lại sau hoặc chọn một câu hỏi gợi ý.'
 )
+OTHER_CUSTOMER = (
+    'Câu hỏi này nhắc đến khách hàng khác ngoài hồ sơ đang mở nên nằm ngoài phạm vi của trợ lý. '
+    'Trợ lý chỉ trả lời về hồ sơ đang mở. Muốn xem khách khác, hãy mở hồ sơ đó rồi hỏi lại.'
+)
+SME_ID_RE = re.compile(r'\bSME\s*-?\s*(\d{3,6})\b', re.I)
 REJECTED = (
     'Tôi chưa trả lời được câu này một cách chắc chắn từ số liệu hiện có. '
     'Vui lòng xem các bảng dữ liệu trong hồ sơ hoặc chọn câu hỏi gợi ý.'
@@ -314,6 +322,13 @@ def _whatif_answer(
     return {**res, 'nguon': 'whatif_engine', 'modules': ['rm-whatif'], 'whatif': sim_out['so_sanh']}
 
 
+def _mentions_other_customer(text: str, current_id: str) -> bool:
+    """Có mã khách (SMEnnnn) khác với hồ sơ đang mở trong văn bản hay không."""
+    cur = SME_ID_RE.search(current_id or '')
+    cur_num = int(cur.group(1)) if cur else None
+    return any(int(m.group(1)) != cur_num for m in SME_ID_RE.finditer(text or ''))
+
+
 def answer(
     question: str,
     snapshot: dict[str, Any],
@@ -323,6 +338,9 @@ def answer(
 ) -> dict[str, Any]:
     q = question.strip()
     effective_sme_id = str(sme_id or snapshot.get('sme_id') or '').strip()
+
+    if _mentions_other_customer(q, effective_sme_id):
+        return {'tra_loi': OTHER_CUSTOMER, 'nguon': 'he_thong', 'modules': []}
 
     if is_whatif_question(q) and effective_sme_id:
         mods = load_modules()
@@ -337,12 +355,18 @@ def answer(
     names = route_by_keywords(q)
     try:
         if not names:
-            names = route_by_llm(q, mods)
+            try:
+                names = route_by_llm(q, mods)
+            except MissingApiKey:
+                # Không có từ khóa nghiệp vụ nào và chưa có AI để phân loại: coi là ngoài phạm vi hồ sơ này.
+                return {'tra_loi': OUT_OF_SCOPE, 'nguon': 'he_thong', 'modules': []}
         if not names:
             return {'tra_loi': OUT_OF_SCOPE, 'nguon': 'he_thong', 'modules': []}
         if 'rm-whatif' in names and effective_sme_id:
             return _whatif_answer(q, history, snapshot, effective_sme_id, db_path, mods)
         res = _llm_answer(q, history, snapshot, names, mods)
+        if _mentions_other_customer(json.dumps(res, ensure_ascii=False), effective_sme_id):
+            return {'tra_loi': OTHER_CUSTOMER, 'nguon': 'he_thong', 'modules': names}
     except MissingApiKey:
         return {'tra_loi': NO_KEY, 'nguon': 'he_thong', 'modules': names}
     except ValueError:
