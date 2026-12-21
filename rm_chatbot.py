@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import number_guard
 import rm_faq
 import whatif
 from advisor import FORBIDDEN_PHRASES, MissingApiKey, _call_model, _numbers, _strip_identifiers, load_skill
@@ -79,7 +80,7 @@ WHATIF_UNCLEAR = (
 
 STYLE = """Bạn là trợ lý nghiệp vụ cho chuyên viên quan hệ khách hàng (RM) tại ngân hàng. Viết tiếng Việt, dễ hiểu.
 QUY TẮC BẮT BUỘC
-1. Chỉ dùng số liệu trong phần DỮ LIỆU. Chép nguyên số VND. Không tự tính tổng, tỷ lệ hay số mới. Không đổi thứ hạng.
+1. """ + number_guard.PROMPT_RULES + """ Không đổi thứ hạng.
 2. Không quyết định duyệt hay từ chối thay RM. Nêu căn cứ và nhắc quyết định thuộc về RM.
 3. Cấu trúc câu trả lời: một câu kết luận, rồi 2 đến 4 gạch đầu dòng lý do kèm số, rồi (nếu cần) mục "RM cần kiểm tra".
 4. Mã quy tắc (R01 đến R10) giữ kèm lời giải bằng tiếng Việt thường. Thuật ngữ khó giải thích một lần bằng ví dụ ngắn.
@@ -201,6 +202,33 @@ def check_answer(out: dict[str, Any], allowed_data: Any) -> list[str]:
     return errs
 
 
+def _guard_output(
+    out: dict[str, Any], data: Any, allowed_sources: Any, question: str,
+    history: list[dict[str, Any]] | None, policy_text: str,
+) -> tuple[dict[str, Any], list[str], str]:
+    """AI không được tự viết số: điền số vào chỗ giữ chỗ bằng công thức của hệ thống, từ chối câu có số AI tự viết.
+
+    Trả (câu trả lời đã điền số, danh sách lỗi, gợi ý tên giá trị để gửi lại cho AI khi bị từ chối).
+    """
+    out = out if isinstance(out, dict) else {}
+    slots = number_guard.build_slots(data)
+    literals = (
+        number_guard.allowed_literals(question, *[h['text'] for h in _clean_history(history) if h['role'] == 'RM'])
+        | number_guard.policy_literals(policy_text)
+    )
+    tra_loi, errs, computed = number_guard.render(str(out.get('tra_loi', '')), slots, literals)
+    items: list[str] = []
+    for x in out.get('can_xac_minh') or []:
+        text, e, c = number_guard.render(str(x), slots, literals)
+        items.append(text)
+        errs += e
+        computed += c
+    res = {'tra_loi': tra_loi, 'can_xac_minh': items}
+    if not errs:
+        errs = check_answer(res, [allowed_sources, computed, [int(d) for d in literals if d]])
+    return res, errs, number_guard.slot_hint(slots)
+
+
 def _llm_answer(question: str, history: list[dict[str, Any]] | None, snapshot: dict[str, Any], names: list[str], mods: dict[str, dict[str, Any]]) -> dict[str, Any]:
     guardrails, reference = load_skill()
     keys = {k for n in names for k in mods[n]['data_keys']}
@@ -219,10 +247,10 @@ def _llm_answer(question: str, history: list[dict[str, Any]] | None, snapshot: d
     errs: list[str] = []
     for _ in range(2):
         out = _call_model(prompt + feedback)
-        errs = check_answer(out, snapshot)
+        res, errs, hint = _guard_output(out, data, snapshot, question, history, guardrails + skills + ref)
         if not errs:
-            return {'tra_loi': str(out['tra_loi']), 'can_xac_minh': [str(x) for x in out.get('can_xac_minh', [])]}
-        feedback = '\n\nLẦN TRƯỚC BỊ TỪ CHỐI VÌ: ' + '; '.join(errs) + '\nHãy sửa và trả lại JSON.'
+            return res
+        feedback = '\n\nLẦN TRƯỚC BỊ TỪ CHỐI VÌ: ' + '; '.join(errs[:6]) + f'\nMột số tên giá trị hợp lệ: {hint}.\nHãy sửa và trả lại JSON.'
     raise ValueError('; '.join(errs))
 
 
@@ -258,10 +286,10 @@ def _llm_whatif_answer(
     errs: list[str] = []
     for _ in range(2):
         out = _call_model(prompt + feedback)
-        errs = check_answer(out, allowed_sources)
+        res, errs, hint = _guard_output(out, payload, allowed_sources, question, history, guardrails + skill_body + reference)
         if not errs:
-            return {'tra_loi': str(out['tra_loi']), 'can_xac_minh': [str(x) for x in out.get('can_xac_minh', [])]}
-        feedback = '\n\nLẦN TRƯỚC BỊ TỪ CHỐI VÌ: ' + '; '.join(errs) + '\nHãy sửa và trả lại JSON.'
+            return res
+        feedback = '\n\nLẦN TRƯỚC BỊ TỪ CHỐI VÌ: ' + '; '.join(errs[:6]) + f'\nMột số tên giá trị hợp lệ: {hint}.\nHãy sửa và trả lại JSON.'
     raise ValueError('; '.join(errs))
 
 

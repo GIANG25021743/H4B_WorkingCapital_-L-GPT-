@@ -99,7 +99,8 @@ class WhatIfTests(unittest.TestCase):
         calls = [
             {'overrides': {'weekly_adjustments': {'thu_pct_change': -0.10}}},
             {
-                'tra_loi': f'**Kết quả tính thử giả định:** Nhu cầu vốn mới là {new_need:,} đ.'.replace(',', '.'),
+                # AI không tự viết số: dùng chỗ giữ chỗ, hệ thống điền giá trị từ kết quả engine
+                'tra_loi': '**Kết quả tính thử giả định:** Nhu cầu vốn mới là {{so_sanh_nhu_cau_von_vnd_gia_dinh}}.',
                 'can_xac_minh': ['Đối chiếu doanh thu thực tế.'],
             },
         ]
@@ -112,6 +113,8 @@ class WhatIfTests(unittest.TestCase):
             )
         self.assertEqual(res['nguon'], 'whatif_ai')
         self.assertEqual(res['whatif']['nhu_cau_von_vnd']['gia_dinh'], new_need)
+        self.assertIn(whatif._vnd(new_need), res['tra_loi'])  # số do hệ thống điền
+        self.assertNotIn('{{', res['tra_loi'])
 
     def test_chatbot_whatif_rejects_hallucinated_number_and_falls_back_to_engine(self) -> None:
         calls = [

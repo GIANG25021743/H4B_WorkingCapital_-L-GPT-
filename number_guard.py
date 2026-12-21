@@ -23,6 +23,7 @@ DATE_RE = re.compile(r'\d{4}-\d{2}-\d{2}')
 CODE_RE = re.compile(r'\bP-[A-Z0-9-]+\b')
 # Mốc cố định của hệ thống được phép viết thẳng (cửa sổ dự báo, kỳ hạn quy ước).
 STATIC_NUMERALS = {'26', '13', '12', '365'}
+RULE_CODE_RE = re.compile(r'\bR\d{2}\b')  # mã quy tắc R01 đến R10: tên gọi, không phải số liệu
 RANK_CONTEXT_RE = re.compile(r'(?:thứ|hạng|top|gói|#)\s*([123])\b', re.I)
 SPELLED_RE = re.compile(
     r'\b(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|trăm|nghìn|ngàn)\b(?:\s+\w+){0,3}?\s+(?:tỷ|tỉ|triệu|nghìn|ngàn|đồng|phần trăm)\b',
@@ -118,7 +119,9 @@ def _split_format(body: str, slots: dict[str, Decimal | str]) -> tuple[str, str]
             raise ValueError(f'định dạng "{fmt}" không hợp lệ (dùng: ' + ', '.join(sorted(FORMATS)) + ')')
     if not fmt:
         v = slots.get(expr)
-        fmt = 'ngay' if isinstance(v, str) else ('vnd' if expr.endswith('_vnd') else 'so')
+        names = re.findall(r'[A-Za-z_][A-Za-z0-9_]*', expr)
+        is_money = bool(names) and all(re.search(r'(?:^|_)vnd(?:_|$)', n) for n in names)  # cả ..._vnd lẫn ..._vnd_gia_dinh
+        fmt = 'ngay' if isinstance(v, str) else ('vnd' if is_money else 'so')
     return expr, fmt
 
 
@@ -132,6 +135,21 @@ def allowed_literals(*texts: str) -> set[str]:
     for t in texts:
         for tok in re.findall(r'\d[\d.,]*', t or ''):
             out.add(_digits(tok))
+    return out
+
+
+def policy_literals(*texts: str) -> set[str]:
+    """Hằng số chính sách có trong tài liệu skill (ví dụ 70%, 45%, 1,5 lần, mã 08) mà AI được nhắc lại khi giải thích quy tắc.
+
+    Chỉ lấy số từ 2 chữ số trở lên, hoặc số đứng ngay trước "%" / "lần". Số lẻ 1 chữ số trong tài liệu phần lớn là số thứ tự
+    danh sách, không cho phép để tránh lọt số bịa nhỏ như "5 ngày".
+    """
+    out: set[str] = set()
+    for t in texts:
+        for m in re.finditer(r'(\d[\d.,]*)(\s*(?:%|lần))?', t or ''):
+            d = _digits(m.group(1))
+            if d and (len(d) >= 2 or m.group(2)):
+                out.add(d)
     return out
 
 
@@ -162,7 +180,7 @@ def render(text: str, slots: dict[str, Decimal | str], user_literals: set[str] |
 
     rendered = PLACEHOLDER_RE.sub(sub, text)
 
-    leftover = CODE_RE.sub(' ', PLACEHOLDER_RE.sub(' ', text))
+    leftover = RULE_CODE_RE.sub(' ', CODE_RE.sub(' ', PLACEHOLDER_RE.sub(' ', text)))
     leftover = RANK_CONTEXT_RE.sub(' ', leftover)
     for tok in re.findall(r'\d[\d.,]*', leftover):
         d = _digits(tok)
@@ -172,6 +190,16 @@ def render(text: str, slots: dict[str, Decimal | str], user_literals: set[str] |
     if m:
         errs.append(f'số viết bằng chữ "{m.group(0)}" không được dùng; hãy dùng {{{{tên_giá_trị}}}}')
     return rendered, errs, computed
+
+
+# Đoạn quy tắc dùng chung trong prompt của mọi chatbot có AI viết câu trả lời (SME và RM), để hai bên không lệch nhau.
+PROMPT_RULES = """TUYỆT ĐỐI KHÔNG tự viết con số nào (tiền, tuần, ngày, phần trăm, số gói, thời hạn). Mọi con số phải viết bằng chỗ giữ chỗ để hệ thống tính và điền:
+   - {{tên_giá_trị}} lấy thẳng từ DỮ LIỆU. Tên giá trị = đường dẫn khóa nối bằng dấu "_", phần tử danh sách đánh số từ 1.
+     Ví dụ: {{cashflow_nhu_cau_von_btc_vnd}}, {{cashflow_tuan_so_du_thap_nhat}}, {{ranking_2_chi_phi_uoc_tinh_vnd}}.
+   - Công thức chỉ gồm + - * / giữa các tên giá trị, ví dụ {{ranking_2_chi_phi_uoc_tinh_vnd - ranking_1_chi_phi_uoc_tinh_vnd}}. Không tự nhẩm kết quả.
+   - Định dạng thêm sau dấu | : vnd (tiền, mặc định cho tên kết thúc bằng _vnd), pct (phần trăm, giá trị là tỷ lệ 0..1), pct2, so, ngay. Ví dụ {{ranking_1_ty_le_dap_ung | pct}}.
+   Chỉ được viết thẳng con số mà người dùng đã nêu trong cuộc trò chuyện, mã quy tắc (R01 đến R10) và các ngưỡng chính sách có trong tài liệu kỹ năng. Không viết số bằng chữ ("bốn tỷ").
+   Nếu dữ liệu không có giá trị cần thiết, nói rõ là chưa có, không suy đoán con số."""
 
 
 def slot_hint(slots: dict[str, Decimal | str], limit: int = 12) -> str:

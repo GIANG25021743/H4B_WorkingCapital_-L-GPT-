@@ -23,6 +23,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
 
+import number_guard
 import rm_faq
 import whatif
 from engine import forecast
@@ -324,13 +325,7 @@ AI_RANKING_COLS = (
 
 SME_STYLE = """Bạn là trợ lý hỗ trợ chủ doanh nghiệp (SME) hiểu số liệu vốn lưu động của chính họ. Viết tiếng Việt, ngắn gọn, dễ hiểu.
 QUY TẮC BẮT BUỘC
-1. TUYỆT ĐỐI KHÔNG tự viết con số nào (tiền, tuần, ngày, phần trăm, số gói, thời hạn). Mọi con số phải viết bằng chỗ giữ chỗ để hệ thống tính và điền:
-   - {{tên_giá_trị}} lấy thẳng từ DỮ LIỆU. Tên giá trị = đường dẫn khóa nối bằng dấu "_", phần tử danh sách đánh số từ 1.
-     Ví dụ: {{cashflow_nhu_cau_von_btc_vnd}}, {{cashflow_tuan_so_du_thap_nhat}}, {{ranking_2_chi_phi_uoc_tinh_vnd}}.
-   - Công thức chỉ gồm + - * / giữa các tên giá trị, ví dụ {{ranking_2_chi_phi_uoc_tinh_vnd - ranking_1_chi_phi_uoc_tinh_vnd}}. Không tự nhẩm kết quả.
-   - Định dạng thêm sau dấu | : vnd (tiền, mặc định cho tên kết thúc bằng _vnd), pct (phần trăm, giá trị là tỷ lệ 0..1), pct2, so, ngay. Ví dụ {{ranking_1_ty_le_dap_ung | pct}}.
-   Chỉ được viết thẳng con số mà chính doanh nghiệp đã nêu trong câu hỏi. Không viết số bằng chữ ("bốn tỷ"). Không đổi thứ hạng gói.
-   Nếu dữ liệu không có giá trị cần thiết, nói rõ là chưa có, không suy đoán con số.
+1. """ + number_guard.PROMPT_RULES + """ Không đổi thứ hạng gói.
 2. Không quyết định duyệt hay từ chối khoản vay. Nhắc rằng chuyên viên ngân hàng (RM) xem xét và quyết định cuối cùng.
 3. Nếu dữ liệu không có thông tin được hỏi, nói rõ là chưa có, không suy đoán.
 4. Câu hỏi ngoài phạm vi vốn lưu động và hồ sơ của doanh nghiệp: nói rõ ngoài phạm vi, không trả lời.

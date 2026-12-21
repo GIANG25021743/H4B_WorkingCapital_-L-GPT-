@@ -32,6 +32,12 @@ class NumberGuardTests(unittest.TestCase):
         self.assertEqual(errs, [])
         self.assertEqual(out, 'Cần 4.035.000.000 đ, đáy tuần 4, hạn 19/12/2026.')
 
+    def test_money_default_format_for_suffixed_names_and_formulas(self) -> None:
+        slots = ng.build_slots({'so_sanh': {'nhu_cau_von_vnd': {'goc': 1_000_000, 'gia_dinh': 3_500_000, 'chenh_lech': 2_500_000}}, 'tuan': 5})
+        out, errs, _ = ng.render('{{so_sanh_nhu_cau_von_vnd_gia_dinh}}; {{so_sanh_nhu_cau_von_vnd_gia_dinh - so_sanh_nhu_cau_von_vnd_goc}}; tuần {{tuan}}', slots)
+        self.assertEqual(errs, [])
+        self.assertEqual(out, '3.500.000 đ; 2.500.000 đ; tuần 5')
+
     def test_percent_formats(self) -> None:
         out, errs, _ = render('{{ranking_2_ty_le_dap_ung | pct}} và {{ranking_1_lai_suat_nam | pct2}}')
         self.assertEqual(errs, [])
