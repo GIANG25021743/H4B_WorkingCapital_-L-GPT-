@@ -10,11 +10,9 @@ Hệ thống đánh giá vốn lưu động tất định (**deterministic**) ch
 
 ```text
 H4B_WorkingCapital_V3/
-├── run.py                  # CLI chạy đánh giá 1 SME theo sme_id + kiểm chứng độc lập / chạy test
 ├── run_app.py              # Khởi chạy Web App (FastAPI + Uvicorn, mặc định http://127.0.0.1:8000)
 ├── analyze_case.py         # CLI phân tích chỉ đọc 1 SME theo sme_id từ SQLite
 ├── manage_profile.py       # CLI đăng nhập / xem phiên / cập nhật hồ sơ SME (yêu cầu xác thực)
-├── run_windows.bat         # Shortcut chạy run.py trên Windows
 │
 ├── core/                   # Engine tài chính tất định & quy tắc nghiệp vụ
 │   ├── engine.py           # Dự báo dòng tiền 26 tuần & sàng lọc Phụ lục A (R01–R10)
@@ -66,19 +64,16 @@ H4B_WorkingCapital_V3/
 
 Yêu cầu **Python 3.10+**. Lõi tính toán và kiểm thử dùng thư viện chuẩn (không cần API key).
 
-### Đánh giá & kiểm chứng 1 doanh nghiệp qua CLI
+### Đánh giá 1 doanh nghiệp qua CLI
 ```bash
-# Phân tích 1 SME và kiểm chứng độc lập
-python run.py SME1091 --summary-only
+# Phân tích chỉ đọc 1 SME từ SQLite
+python analyze_case.py SME1091 --summary-only
 
 # Lưu kết quả vào bảng lịch sử case_analysis_runs và xuất file JSON
-python run.py SME1091 --summary-only --save-run --out outputs/sme1091_result.json
+python analyze_case.py SME1091 --summary-only --save-run --out outputs/sme1091_result.json
 
 # Điều chỉnh khẩu vị rủi ro Δ ∈ [-12, +12]
-python run.py SME1091 --summary-only --delta-risk 4
-
-# Phân tích chỉ đọc qua analyze_case.py
-python analyze_case.py SME1091 --summary-only
+python analyze_case.py SME1091 --summary-only --delta-risk 4
 ```
 
 ### Khởi chạy Web App (SME & RM)
@@ -97,12 +92,9 @@ python manage_profile.py update --sme-id <SME_ID> --section <profile|financial|c
 ### Chạy kiểm thử tự động
 ```bash
 # Chạy toàn bộ test (unit + integration)
-python run.py --test
-
-# Hoặc chạy trực tiếp bằng unittest
 python -m unittest discover -s tests -v
 ```
-Trên CI ([.github/workflows/qa.yml](.github/workflows/qa.yml)), workflow chạy `python run.py --test` với `SEMANTIC_ROUTER=off`.
+Trên CI ([.github/workflows/qa.yml](.github/workflows/qa.yml)), workflow chạy `python -m unittest discover -s tests -v` với `SEMANTIC_ROUTER=off`.
 
 ---
 
