@@ -232,7 +232,8 @@ def apply_overrides(bundle: dict[str, Any], overrides: dict[str, Any]) -> tuple[
                     r['thu_ky_vong_vnd'] = str(new_v)
                     if idx < len(weekly_tbl):
                         weekly_tbl[idx]['thu_ky_vong_vnd'] = new_v
-                    applied.append(f'Thu tuần {wk}: {_vnd(old_v)} -> {_vnd(new_v)} ({format(delta, '+,').replace(',', '.')} đ)')
+                    delta_txt = format(delta, '+,').replace(',', '.')
+                    applied.append(f'Thu tuần {wk}: {_vnd(old_v)} -> {_vnd(new_v)} ({delta_txt} đ)')
 
                 if item.get('chi_ky_vong_vnd') is not None:
                     old_v = int(r['chi_ky_vong_vnd'])
@@ -248,7 +249,8 @@ def apply_overrides(bundle: dict[str, Any], overrides: dict[str, Any]) -> tuple[
                     r['chi_ky_vong_vnd'] = str(new_v)
                     if idx < len(weekly_tbl):
                         weekly_tbl[idx]['chi_ky_vong_vnd'] = new_v
-                    applied.append(f'Chi tuần {wk}: {_vnd(old_v)} -> {_vnd(new_v)} ({format(delta, '+,').replace(',', '.')} đ)')
+                    delta_txt = format(delta, '+,').replace(',', '.')
+                    applied.append(f'Chi tuần {wk}: {_vnd(old_v)} -> {_vnd(new_v)} ({delta_txt} đ)')
 
     # Kịch bản không thuộc hồ sơ: lãi suất đổi x điểm %, mọi khoản thu trả nợ về trễ N ngày (engine đọc qua khóa whatif_*)
     case_eng = sim['engine_inputs']['case']
