@@ -32,6 +32,11 @@ class RmGapTests(unittest.TestCase):
         ov = whatif.parse_whatif_from_text('Nếu tuần 6 chi giảm 200 triệu')
         self.assertEqual(ov['weekly_adjustments']['week_overrides'], [{'tuan': 6, 'chi_delta_vnd': -200_000_000}])
 
+    def test_delay_expressed_in_weeks_months_or_words(self) -> None:
+        for q, days in (('khách thanh toán chậm nửa tháng', 15), ('Giả sử khách trễ 2 tuần', 14), ('khách trả muộn một tháng', 30), ('trả chậm hai tuần', 14)):
+            self.assertEqual(whatif.parse_whatif_from_text(q), {'tra_cham_ngay': days}, q)
+        self.assertEqual(whatif.parse_whatif_from_text('chậm 400 ngày'), {})
+
     def test_delay_and_rate_change_results(self) -> None:
         base_top = self.snap['ranking'][0]
         sim = whatif.simulate_whatif(self.sid, {'lai_suat_delta_pt': -1.0}, base_snapshot=self.snap)
@@ -54,6 +59,51 @@ class RmGapTests(unittest.TestCase):
         self.assertIn('đạt có điều kiện', text)
         self.assertNotIn('Hệ thống xác định có phương án an toàn', text)
         self.assertIn('còn thiếu 2/5', text)
+
+    def test_nen_duyet_headline_and_separate_data_and_docs_for_blocked_case(self) -> None:
+        snap = build_review_snapshot('SME0009', db_path=DEFAULT_DB_PATH)
+        text = rm_chatbot.rm_faq.nen_duyet(snap, '')['tra_loi']
+        self.assertTrue(text.startswith('**Gói #1 P-MB-WC: chưa đạt.**'))
+        self.assertNotIn('đạt có điều kiện', text)
+        lines = text.split('\n')
+        data = [x for x in lines if x.startswith('- Dữ liệu hồ sơ đã nhập: ')]
+        docs = [x for x in lines if x.startswith('- Giấy tờ pháp lý và tài chính: còn thiếu 2/5')]
+        self.assertEqual((len(data), len(docs)), (1, 1))
+
+    def test_how_to_beat_top1_same_tier_gives_cost_lever(self) -> None:
+        snap = build_review_snapshot('SME0009', db_path=DEFAULT_DB_PATH)
+        res = rm_chatbot.answer('Làm sao để gói này tốt hơn gói top 1?', snap, sme_id='SME0009')
+        self.assertEqual(res['faq_id'], 'lam_sao_hon_hang_1')
+        text = res['tra_loi']
+        self.assertIn('Để P-VPB-REV xếp trên P-MB-WC', text)
+        self.assertIn('Giảm chi phí vay của P-VPB-REV từ 285.768.077 đ xuống không quá', text)
+        self.assertIn('không giúp P-VPB-REV vượt P-MB-WC', text)  # đổi khẩu vị Δ không đủ
+        self.assertIn('chưa nêu gói cụ thể', text)
+
+    def test_how_to_beat_top1_lower_tier_needs_coverage(self) -> None:
+        snap = build_review_snapshot('SME0009', db_path=DEFAULT_DB_PATH)
+        text = rm_chatbot.answer('Cần gì để gói P-TCB-OD lên top 1?', snap, sme_id='SME0009')['tra_loi']
+        self.assertIn('khác nhóm mức phủ', text)
+        self.assertIn('3.714.200.000', text)  # 70% của nhu cầu vốn 5.306 tỷ, làm tròn lên
+        self.assertIn('vượt trần áp dụng', text)
+
+    def test_how_to_beat_top1_edge_cases(self) -> None:
+        snap = build_review_snapshot('SME0009', db_path=DEFAULT_DB_PATH)
+        self.assertIn('đã là gói xếp hạng #1', rm_chatbot.answer('Làm sao để P-MB-WC tốt hơn gói top 1?', snap, sme_id='SME0009')['tra_loi'])
+        self.assertIn('Không tìm thấy', rm_chatbot.answer('Làm sao để P-ZZZ-NOPE vượt gói #1?', snap, sme_id='SME0009')['tra_loi'])
+
+    def test_rank_gap_cost_lever_is_exact(self) -> None:
+        import rank_gap
+        snap = build_review_snapshot('SME0009', db_path=DEFAULT_DB_PATH)
+        a, b = snap['ranking'][0], snap['ranking'][1]
+        res = rank_gap.analyze(a, b, snap['risk_appetite'], snap['nhu_cau_von_vnd'])
+        lv = next(x for x in res['levers'] if x['part'] == 'chi_phi')
+        # Thay chi phí của B bằng mức cần đạt rồi chấm điểm lại theo công thức: phải hơn A
+        from ranking import recompute_score
+        fixed = {**b, 'chi_phi_uoc_tinh_vnd': lv['cost_needed']}
+        self.assertGreater(recompute_score(fixed)[0], a['diem'])
+        worse = {**b, 'chi_phi_uoc_tinh_vnd': lv['cost_needed'] + 2000}
+        self.assertLess(recompute_score(worse)[0], a['diem'] + 0.001)
 
     def test_out_of_scope_without_key(self) -> None:
         self.assertEqual(self.ask('Thời tiết hôm nay?')['tra_loi'], rm_chatbot.OUT_OF_SCOPE)

@@ -63,6 +63,16 @@ Product-specific paperwork is an **assumed checklist**, not verified missing doc
 
 `du_doan_nhu_cau_von_1350_cases.csv`, `chi_tiet_so_du_26_tuan_1350_cases.csv`: forecast and need; `eligibility_all_pairs.csv`, `eligibility_in_scope.csv`: R01–R10; `financing_evaluations_draft.csv`: baseline score plus stricter safety checks, evidence, documents; `recommendations_draft.csv`: internal decisions and comparisons; `post_financing_simulations.csv`: detailed base/stress weekly ledger; `demo_4_cases_*.csv`: demonstration extracts; `test_report.json`, `unit_test_log.txt`, `verification_log.txt`: reproducible QA evidence; `practice_*`: internal comparison; `original_csv_*`: original input reconciliation. `docs/QA_FIX_REPORT.md`: defect resolution and limitations.
 
+## Semantic intent routing (RM and SME chatbots)
+
+`semantic_router.py` recognises what a question means, not only which keywords it contains, using a local embedding model (no API key, no data leaves the machine).
+Intent examples live in `analysis_skill/intents/rm.json` and `sme.json`; add paraphrases there, no code change needed.
+It only routes: numbers still come from the deterministic branches and `number_guard`. Regex rules run first, the router handles what they miss.
+
+- Install: `pip install fastembed numpy`. First start downloads the model (about 1 GB, `paraphrase-multilingual-mpnet-base-v2`) into `.semantic_cache/`. Lighter option: `SEMANTIC_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (about 0.2 GB, less accurate; re-run the quality test).
+- If the packages or model are unavailable the chatbots behave as before. Disable with `SEMANTIC_ROUTER=off` (tests and CI do).
+- Quality check: `tests/semantic_eval.json` holds questions that are not in the example files. `tests/test_semantic_router.py` requires zero wrong matches, zero in-scope questions refused and zero out-of-scope questions accepted. Thresholds are in `semantic_router.py` and were tuned on that set; re-tune after changing model or examples.
+
 ## Next phase
 
 Integrate an AI agent and UI only after the team agrees the above parameters, verifies repayment assumptions and designs an authenticated, visible human-review/consent flow. This repository does not have a customer UI, authentication, real credit file integration, actual consent or review workflow, GitHub remote, or full submission deliverables. Do not present conditional candidates as approved or safe under all scenarios.

@@ -416,6 +416,27 @@ def _parse_vnd(text: str) -> int | None:
     return None
 
 
+_WORD_NUM = {'một': 1, 'hai': 2, 'ba': 3, 'bốn': 4, 'tư': 4, 'năm': 5, 'sáu': 6, 'bảy': 7, 'tám': 8, 'chín': 9, 'mười': 10}
+
+
+def _parse_delay_days(q: str) -> int | None:
+    """"Khách trả chậm 30 ngày / 2 tuần / một tháng / nửa tháng" -> số ngày (1 đến 180), None nếu không nêu."""
+    m = re.search(
+        r'(?:chậm|trễ|muộn|dời|lùi|hoãn)[^.,;?\n]{0,25}?'
+        r'(?:(nửa|\d{1,3}|' + '|'.join(_WORD_NUM) + r')\s*(ngày|tuần|tháng))',
+        q,
+    )
+    if not m:
+        return None
+    raw, unit = m.group(1), m.group(2)
+    if raw == 'nửa':
+        n = 0.5
+    else:
+        n = float(raw) if raw.isdigit() else float(_WORD_NUM[raw])
+    days = int(round(n * {'ngày': 1, 'tuần': 7, 'tháng': 30}[unit]))
+    return days if 1 <= days <= 180 else None
+
+
 def parse_whatif_from_text(question: str) -> dict[str, Any]:
     """Tách các giả định phổ biến bằng regex (dùng làm fallback khi chưa cấu hình GEMINI_API_KEY)."""
     q = question.lower()
@@ -530,9 +551,9 @@ def parse_whatif_from_text(question: str) -> dict[str, Any]:
         wa['week_overrides'] = week_ovs
 
     # 9c. Khách trả chậm N ngày / lãi suất tăng giảm x%
-    m = re.search(r'(?:chậm|trễ|muộn|dời|lùi|hoãn)[^.,;?\n]{0,25}?(\d{1,3})\s*ngày', q)
-    if m and 1 <= int(m.group(1)) <= 180:
-        ov['tra_cham_ngay'] = int(m.group(1))
+    days = _parse_delay_days(q)
+    if days is not None:
+        ov['tra_cham_ngay'] = days
     m = (
         re.search(r'lãi suất[^.,;?\n]{0,25}?(tăng|giảm)\s*(?:thêm\s*|đi\s*)?(\d+(?:[.,]\d+)?)\s*(?:%|điểm|đpt|pt)', q)
         or re.search(r'(tăng|giảm)\s*lãi suất[^.,;?\n]{0,20}?(\d+(?:[.,]\d+)?)\s*(?:%|điểm|đpt|pt)', q)

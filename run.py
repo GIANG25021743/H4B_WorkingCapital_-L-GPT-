@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ def run_unit_tests() -> int:
     result = subprocess.run(
         [sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-v'],
         cwd=ROOT,
+        env={**os.environ, 'SEMANTIC_ROUTER': os.environ.get('SEMANTIC_ROUTER', 'off')},  # test không tải mô hình embedding
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

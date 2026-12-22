@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import date
@@ -91,6 +92,10 @@ def get_db_path() -> Path:
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
     ensure_ready_db(db_path=get_db_path())
+    import semantic_router
+
+    if semantic_router.enabled():  # nạp mô hình ở luồng nền để câu hỏi đầu tiên không phải chờ
+        threading.Thread(target=semantic_router.warmup, name='semantic-warmup', daemon=True).start()
     yield
 
 
@@ -1172,6 +1177,15 @@ def api_rm_chat(
     except Exception:
         logging.getLogger(__name__).exception('RM chatbot failed')
         raise HTTPException(status_code=502, detail='Không gọi được dịch vụ AI. Vui lòng thử lại sau.')
+
+
+@app.middleware('http')
+async def _revalidate_frontend(request, call_next):
+    """Trang và file tĩnh luôn được trình duyệt hỏi lại máy chủ (ETag), để sửa giao diện không bị kẹt bản cũ trong cache."""
+    response = await call_next(request)
+    if request.url.path == '/' or request.url.path.startswith('/static/'):
+        response.headers['Cache-Control'] = 'no-cache'
+    return response
 
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)

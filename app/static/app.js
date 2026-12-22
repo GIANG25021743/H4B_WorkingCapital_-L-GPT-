@@ -186,6 +186,24 @@
     }
   }
 
+  // Đăng xuất: huỷ phiên trên máy chủ (lỗi mạng không chặn việc thoát) rồi xoá toàn bộ dữ liệu phiên ở trình duyệt,
+  // để người đăng nhập kế tiếp không thấy dữ liệu của người trước.
+  async function logout() {
+    stopPolling();
+    if (state.token) await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    state.savedSmeToken = '';
+    sessionStorage.removeItem('wc_saved_sme_token');
+    setAuthSession('', '');
+    Object.assign(state, {
+      step: 0, panel: 'summary', authTab: 'sme',
+      smeId: '', purpose: 'inventory', bundle: null, position: null, forecast: null, riskAppetite: null, choicePreview: null,
+      needOk: false, chat: [], review: null, snapshot: null, aiAdvice: null, events: [], profileTab: 'profile',
+      rmUser: null, rmFilter: '', rmQueue: [], rmSelectedSme: '', rmCase: null, rmEdit: null, rmAuditTest: null,
+      rmSuggestions: [], rmChat: [], rmChatSending: false,
+    });
+    render();
+  }
+
   function stopPolling() {
     if (state.pollTimer) clearInterval(state.pollTimer);
     state.pollTimer = null;
@@ -668,7 +686,7 @@
     const c = state.smeChat;
     const msgs = c.messages.map((m) => (m.role === 'user'
       ? `<div class="mine">${esc(m.text)}</div>`
-      : `<div class="bot">${m.rewritten ? `<small>Mình hiểu câu này là: <i>${esc(m.rewritten)}</i></small>` : ''}${m.intent ? `<small>Mình hiểu bạn đang hỏi về: <b>${esc(m.intent.nhan)}</b>${m.intent.nguon === 'ai' ? ' (AI nhận diện)' : ''}</small>` : ''}${formatRmChatMarkdown(m.text)}${m.note ? `<small>${esc(m.note)}</small>` : ''}</div>`)).join('');
+      : `<div class="bot">${m.rewritten ? `<small>Mình hiểu câu này là: <i>${esc(m.rewritten)}</i></small>` : ''}${m.intent ? `<small>Mình hiểu bạn đang hỏi về: <b>${esc(m.intent.nhan)}</b>${m.intent.nguon === 'ai' ? ' (AI nhận diện)' : m.intent.nguon === 'ngu_nghia' ? ' (nhận diện theo ngữ nghĩa)' : ''}</small>` : ''}${formatRmChatMarkdown(m.text)}${m.note ? `<small>${esc(m.note)}</small>` : ''}</div>`)).join('');
     const body = c.error
       ? `<div class="bot">${esc(c.error)}</div>`
       : (c.loaded ? msgs : '<div class="bot">Đang tải trợ lý…</div>');
@@ -1986,8 +2004,8 @@
     const isSme = isLogged && state.role === 'sme' && state.step > 0;
     const isRm = isLogged && state.role === 'rm';
 
-    el('close').hidden = !(isSme || isRm);
-    el('close').textContent = isRm ? 'Đăng xuất RM' : 'Đóng hồ sơ';
+    el('close').hidden = !isSme;
+    el('btn-logout').hidden = !isLogged;
     el('btn-edit-profile').hidden = !isSme;
     el('nav-workspace').hidden = isSme || isRm;
     el('nav-agents').hidden = isSme || isRm;
@@ -2644,35 +2662,17 @@
     el('help').onclick = () => el('helpbox').showModal();
     el('nav-help').onclick = () => el('helpbox').showModal();
     el('dismiss').onclick = () => el('helpbox').close();
-    el('close').onclick = () => {
-      if (state.role === 'rm') {
-        runTask(async () => {
-          await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-          state.savedSmeToken = '';
-          sessionStorage.removeItem('wc_saved_sme_token');
-          setAuthSession('', '');
-          state.step = 0;
-          render();
-        });
-      } else {
-        el('endbox').showModal();
-      }
-    };
+    el('btn-logout').onclick = () => runTask(async () => {
+      await logout();
+      notice('Đã đăng xuất.');
+    });
+    el('close').onclick = () => el('endbox').showModal();
     el('cancelClose').onclick = () => el('endbox').close();
     el('end').onclick = () => runTask(async () => {
       el('endbox').close();
       stopPolling();
       await apiFetch('/api/me/consent/revoke', { method: 'POST' }).catch(() => {});
-      await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-      state.savedSmeToken = '';
-      sessionStorage.removeItem('wc_saved_sme_token');
-      setAuthSession('', '');
-      state.bundle = null;
-      state.forecast = null;
-      state.snapshot = null;
-      state.review = null;
-      state.step = 0;
-      render();
+      await logout();
     });
   }
 

@@ -102,12 +102,9 @@ def _docs_text(d: dict[str, Any]) -> str:
     return f'Giấy tờ pháp lý và tài chính: còn thiếu {frac}' + (f' ({"; ".join(names)})' if names else '') + '.'
 
 
-def _data_and_docs(d: dict[str, Any]) -> str:
+def _data_text(d: dict[str, Any]) -> str:
     audit = d.get('profile_audit') or {}
-    return (
-        f"Dữ liệu hồ sơ đã nhập đạt {audit.get('completeness_pct', '—')}% (điểm đầy đủ các phần dữ liệu, không thay cho việc đủ giấy tờ). "
-        + _docs_text(d)
-    )
+    return f"Dữ liệu hồ sơ đã nhập: {audit.get('completeness_pct', '—')}% (điểm đầy đủ các phần dữ liệu, không tính là đủ giấy tờ)."
 
 
 def _rows(d: dict[str, Any]) -> list[dict[str, Any]]:
@@ -177,6 +174,140 @@ def vi_sao_hang_1(d: dict[str, Any], q: str) -> Result:
     if a.get('safety_blockers'):
         lines.append(f"- Lưu ý: {a['ma_san_pham']} vẫn còn vướng: {_blockers_text(a['safety_blockers'])}.")
     return _res('\n'.join(lines), ['Xác minh chứng từ riêng của gói đứng đầu trước khi duyệt.'])
+
+_ORDINAL = {'hai': 2, 'ba': 3, 'tư': 4, 'bốn': 4, 'năm': 5}
+_TOP1_RE = re.compile(r'(?:gói|phương án)?\s*(?:top\s*(?:#|số)?\s*1\b|#\s*1\b|số\s*1\b|hạng\s*(?:#|số)?\s*(?:1|nhất)\b|thứ\s*(?:nhất|1)\b|đứng đầu|đầu tiên|gói đầu)')
+
+
+def _target_row(d: dict[str, Any], q: str) -> tuple[str, Any]:
+    """Gói người hỏi muốn đưa lên trên gói #1: theo mã gói, theo thứ hạng (#3, thứ ba) hoặc mặc định gói #2."""
+    rows = _rows(d)
+    everyone = rows + (d.get('ranking_con_lai') or [])
+    low = _TOP1_RE.sub(' ', q.lower())
+    top_code = rows[0]['ma_san_pham'].lower() if rows else ''
+    for code in re.findall(r'p-[a-z0-9\-]+', low):
+        if code == top_code:
+            return 'is_top', rows[0]
+        hit = next((r for r in everyone if r['ma_san_pham'].lower() == code), None)
+        if hit:
+            return 'row', hit
+        return 'code', code.upper()
+    m = re.search(r'(?:#|số|hạng|thứ|top|gói)\s*(\d{1,2})\b', low) or re.search(r'thứ\s*(hai|ba|tư|bốn|năm)\b', low)
+    if m:
+        n = int(m.group(1)) if m.group(1).isdigit() else _ORDINAL[m.group(1)]
+        if n >= 2:
+            hit = next((r for r in everyone if r.get('hang') == n), None)
+            return ('row', hit) if hit else ('rank', n)
+    return 'default', (rows[1] if len(rows) > 1 else None)
+
+
+def _eq_rate(x: Any) -> str:
+    try:
+        return f'{float(x) * 100:.2f}%'.replace('.', ',')
+    except (TypeError, ValueError):
+        return '—'
+
+
+def lam_sao_hon_hang_1(d: dict[str, Any], q: str) -> Result:
+    import rank_gap
+
+    rows = _rows(d)
+    if not rows:
+        return _res(f'Hồ sơ này không có gói nào để xếp hạng. Kết luận: {_verdict(d)}.')
+    a = rows[0]
+    kind, b = _target_row(d, q)
+    if kind == 'is_top' or (kind == 'default' and b is None):
+        return _res(f"{a['ma_san_pham']} đã là gói xếp hạng #1" + ('.' if len(rows) > 1 else ' và là gói duy nhất trong danh sách.'))
+    if kind in ('code', 'rank'):
+        if kind == 'code' and any(
+            r.get('ma_san_pham', '').upper() == b for r in (d.get('rejected_eligibility') or []) + (d.get('rejected_baseline') or [])
+        ):
+            inner = vi_sao_bi_loai(d, b)
+            return _res(f'**{b} chưa được xếp hạng vì đang bị loại**, nên phải xử lý điều kiện bị loại trước khi so với gói #1.\n' + inner['tra_loi'], inner.get('can_xac_minh'))
+        what = f'gói {b}' if kind == 'code' else f'gói hạng {b}'
+        return _res(f'Không tìm thấy {what} trong bảng xếp hạng của hồ sơ này.')
+    default_note = ''
+    if kind == 'default':
+        default_note = '\n*Bạn chưa nêu gói cụ thể nên tôi so gói #2 với gói #1. Hỏi kèm mã gói (ví dụ "Làm sao để P-... vượt gói #1?") để so gói khác.*'
+
+    name_a, name_b = a['ma_san_pham'], b['ma_san_pham']
+    if not (rank_gap.has_breakdown(a) and rank_gap.has_breakdown(b)):
+        return _res(
+            f"**{name_b}** (hạng {b.get('hang')}, điểm {b.get('diem')}) hiện xếp dưới **{name_a}** (điểm {a['diem']}). "
+            'Bản chụp này không có chi tiết điểm thành phần của gói đó nên chưa tính được cần thay đổi gì.' + default_note
+        )
+    ra = d.get('risk_appetite') or {}
+    if not ra.get('weights_pp'):
+        return _res('Bản chụp chưa có bộ trọng số đang áp dụng nên chưa tính được.')
+    res = rank_gap.analyze(a, b, ra, int(d.get('nhu_cau_von_vnd') or 0))
+
+    lines: list[str] = []
+    if res.get('already_above'):
+        lines.append(f'**{name_b} đã xếp trên {name_a}** về điểm hoặc nhóm phủ, nên không cần thay đổi gì để vượt.')
+        return _res('\n'.join(lines) + default_note)
+
+    lines.append(f'**Để {name_b} xếp trên {name_a} (đang #1):**')
+    if not res['same_tier']:
+        t_ = res['tier']
+        lines.append(
+            f"- Hiện khác nhóm mức phủ: {name_b} thuộc {TIER_TEXT.get(b['nhom_phu'])}, {name_a} thuộc {TIER_TEXT.get(a['nhom_phu'])}. "
+            'Hệ thống xét nhóm phủ trước điểm, nên điểm cao hơn cũng không đổi được thứ hạng khi còn khác nhóm.'
+        )
+        if t_['need_amount']:
+            lines.append(
+                f"- Việc đầu tiên: nâng số tiền tài trợ của {name_b} từ {vnd(b['so_tien_tai_tro_vnd'])} lên ít nhất {vnd(t_['need_amount'])} "
+                f"(phủ từ {t_['target_pct']}% nhu cầu vốn, tức thêm {vnd(t_['extra'])})."
+            )
+            if t_['exceeds_ceiling']:
+                lines.append(f"- Mức này vượt trần áp dụng của gói ({vnd(t_['ceiling'])}), nên cần nguồn tài trợ khác hoặc kết hợp gói khác.")
+        verdict = f'sẽ vượt {name_a}' if t_['beats_after_full_cover'] else f'vẫn chưa vượt {name_a}'
+        lines.append(
+            f"- Nếu phủ 100% nhu cầu (giữ nguyên chi phí, tiến độ, kỳ hạn), điểm ước tính của {name_b} là {t_['score_if_full_cover']} "
+            f"so với {a['diem']} của {name_a}: {verdict}."
+        )
+    else:
+        names = {p: rank_gap.PART_LABEL[p] for p in rank_gap.PARTS}
+        behind = [f"{names[p]} kém {g:.2f} điểm" for p, g in res['part_gaps'].items() if g > 0]
+        lines.append(
+            f"- Cùng {TIER_TEXT.get(a['nhom_phu'])}, nên so điểm: {b['diem']} so với {a['diem']} (kém {res['score_gap']:.2f} điểm). "
+            + ('Phần kém: ' + '; '.join(behind) + '.' if behind else '')
+        )
+        feasible = [lv for lv in res['levers'] if lv['feasible']]
+        lines.append('**Các cách (mỗi cách xét riêng, giữ nguyên các yếu tố khác):**')
+        for lv in feasible:
+            p = lv['part']
+            if p == 'chi_phi':
+                rate_txt = f", tương đương giảm lãi suất khoảng {str(lv['rate_pts']).replace('.', ',')} điểm phần trăm so với mức {_eq_rate(lv['rate_now'])}/năm hiện tại" if lv.get('rate_pts') else ''
+                lines.append(
+                    f"- Giảm chi phí vay của {name_b} từ {vnd(lv['cost_now'])} xuống không quá {vnd(lv['cost_needed'])} "
+                    f"(giảm ít nhất {vnd(lv['reduce'])}{rate_txt}). Đây là điều kiện riêng của gói {name_b}, khác với việc giả định lãi suất chung giảm."
+                )
+            elif p == 'dap_ung':
+                extra = ' Mức này vượt trần áp dụng của gói.' if lv.get('exceeds_ceiling') else ''
+                lines.append(f"- Tăng số tiền tài trợ của {name_b} từ {vnd(lv['amount_now'])} lên ít nhất {vnd(lv['amount_needed'])}.{extra}")
+            elif p == 'kip_tien_do':
+                lines.append(f'- Giải ngân {name_b} kịp ngày cần chi (hiện {"kịp" if lv["on_time_now"] else "chưa kịp"} tiến độ).')
+            elif p == 'ky_han':
+                lines.append(f"- Rút số ngày dùng vốn của {name_b} từ {lv['days']} ngày xuống không quá {lv['days_needed']} ngày (kỳ hạn tối đa của gói {lv['max_days']} ngày).")
+        if not feasible:
+            lines.append(f'- Không có yếu tố nào đủ một mình để {name_b} vượt {name_a}; cần cải thiện đồng thời nhiều yếu tố ở trên.')
+        dl = res['delta']
+        if dl:
+            lines.append(
+                f"- Đổi khẩu vị rủi ro sang Δ = {dl['value']:+d} (Δ âm thiên về chi phí thấp, Δ dương thiên về kịp tiến độ): {name_b} hơn {name_a} {dl['margin']:.2f} điểm. "
+                f'Thử bằng câu "Giả sử khẩu vị rủi ro Δ = {dl["value"]}".'
+            )
+        else:
+            lines.append(f'- Đổi khẩu vị rủi ro Δ trong khoảng từ −12 đến +12 không giúp {name_b} vượt {name_a}.')
+
+    notes = []
+    if b.get('safety_blockers'):
+        notes.append(f"{name_b} còn vướng: {_blockers_text(b['safety_blockers'])}")
+    if a.get('safety_blockers'):
+        notes.append(f"{name_a} còn vướng: {_blockers_text(a['safety_blockers'])}")
+    if notes:
+        lines.append('**Lưu ý:** thứ hạng chỉ xét nhóm phủ và điểm, không xét cờ chặn an toàn. ' + '; '.join(notes) + '.')
+    return _res('\n'.join(lines) + default_note, ['Điều kiện thương mại (lãi suất, phí, hạn mức) cần xác nhận với sản phẩm trước khi dùng làm căn cứ.'])
 
 
 def giai_thich_diem(d: dict[str, Any], q: str) -> Result:
@@ -357,7 +488,7 @@ def cic_tin_dung(d: dict[str, Any], q: str) -> Result:
 
 def ho_so_thieu(d: dict[str, Any], q: str) -> Result:
     audit = d.get('profile_audit') or {}
-    lines = [f"**{_data_and_docs(d)}**"]
+    lines = [f'**{_data_text(d)}**', f'**{_docs_text(d)}**']
     missing = audit.get('missing_critical_items') or []
     weak = audit.get('weakness_and_warning_items') or []
     if missing:
@@ -369,7 +500,7 @@ def ho_so_thieu(d: dict[str, Any], q: str) -> Result:
     docs = sorted({x for r in _rows(d) for x in _split(r.get('product_docs_to_verify'))})
     if docs:
         lines.append('Chứng từ sản phẩm RM cần xác minh: ' + '; '.join(docs) + '.')
-    if len(lines) == 1:
+    if len(lines) == 2:
         lines.append('Không có mục thiếu hay điểm yếu nào được hệ thống ghi nhận.')
     return _res('\n'.join(lines))
 
@@ -381,19 +512,24 @@ def nen_duyet(d: dict[str, Any], q: str) -> Result:
     top = rows[0] if rows else None
     docs_missing = bool(_split(d.get('ho_so_chung_con_thieu')))
     headline = ''
-    if d.get('ket_luan_an_toan') == 'co_phuong_an_an_toan' and top:
+    if top:
+        name = f"Gói #{top.get('hang', 1)} {top['ma_san_pham']}"
+        blockers = _split(top.get('safety_blockers'))
         conds = []
         if top.get('stress_risk'):
             conds.append('stress test cho thấy nguy cơ thiếu hụt dòng tiền, cần phương án giảm thiểu')
         if docs_missing:
             conds.append('còn thiếu giấy tờ pháp lý và tài chính')
-        if conds:
-            headline = f"**Gói #{top.get('hang', 1)} {top['ma_san_pham']}: đạt có điều kiện.** Không vướng cờ chặn an toàn, nhưng " + '; '.join(conds) + '.'
+        if blockers:
+            headline = f"**{name}: chưa đạt.** Còn vướng cờ chặn an toàn: {_blockers_text(blockers)}."
+            if conds:
+                headline += ' Ngoài ra ' + '; '.join(conds) + '.'
+        elif conds:
+            headline = f"**{name}: đạt có điều kiện.** Không vướng cờ chặn an toàn, nhưng " + '; '.join(conds) + '.'
         else:
-            headline = f"**Gói #{top.get('hang', 1)} {top['ma_san_pham']}: đạt.** Không vướng cờ chặn an toàn."
-        pros.append('Không vướng cờ chặn an toàn.')
-    elif d.get('ket_luan_an_toan') == 'co_phuong_an_an_toan':
-        pros.append('Hệ thống xác định có phương án an toàn.')
+            headline = f"**{name}: đạt.** Không vướng cờ chặn an toàn."
+    if d.get('ket_luan_an_toan') == 'co_phuong_an_an_toan':
+        pros.append('Không vướng cờ chặn an toàn.' if top else 'Hệ thống xác định có phương án an toàn.')
     else:
         cons.append(f'Kết luận hệ thống: {_verdict(d)}.')
     if top:
@@ -401,8 +537,6 @@ def nen_duyet(d: dict[str, Any], q: str) -> Result:
             pros.append(f"Gói {top['ma_san_pham']} phủ {pct(top['ty_le_dap_ung'])} nhu cầu vốn ({vnd(top['so_tien_tai_tro_vnd'])}).")
         else:
             cons.append(f"Gói tốt nhất chỉ phủ {pct(top['ty_le_dap_ung'])} nhu cầu, phần thiếu {vnd(top.get('thieu_von_vnd'))} cần nguồn khác.")
-        if top.get('safety_blockers'):
-            cons.append(f"Gói {top['ma_san_pham']} còn vướng: {_blockers_text(top['safety_blockers'])}.")
         if top.get('stress_risk'):
             cons.append('Stress test cho thấy nguy cơ thiếu hụt dòng tiền.')
         else:
@@ -415,8 +549,8 @@ def nen_duyet(d: dict[str, Any], q: str) -> Result:
     elif c.get('nhom_no_cic') in (1, 2, '1', '2'):
         pros.append(f"CIC nhóm {c.get('nhom_no_cic')}, không nợ quá hạn.")
     audit = d.get('profile_audit') or {}
-    if audit.get('missing_critical_items') or audit.get('weakness_and_warning_items') or docs_missing:
-        cons.append(_data_and_docs(d))
+    cons.append(_data_text(d))
+    cons.append(_docs_text(d))
     lines = ([headline] if headline else []) + ['**Điểm ủng hộ:**'] + ([f'- {p}' for p in pros] or ['- (chưa có)'])
     lines += ['**Điểm cần cân nhắc:**'] + ([f'- {c}' for c in cons] or ['- (chưa có)'])
     lines.append('**Quyết định thuộc về RM.** Có thể duyệt (kèm dặn chứng từ), yêu cầu bổ sung hồ sơ, hoặc từ chối kèm lý do.')
@@ -484,6 +618,7 @@ FAQS: list[Faq] = [
     Faq('cic_tin_dung', 'Tình trạng CIC và tài sản bảo đảm?', r'\bcic\b|nợ quá hạn|nhóm nợ|dư nợ|tài sản bảo đảm|tsbđ', 'rm-profile', cic_tin_dung),
     Faq('ho_so_thieu', 'Cần xác minh giấy tờ gì trước khi duyệt?', r'(hồ sơ|giấy tờ|chứng từ).*(thiếu|cần|xác minh|kiểm tra)|cần xác minh|checklist', 'rm-profile', ho_so_thieu),
     Faq('giai_thich_diem', 'Điểm được tính thế nào?', r'điểm.*(tính|công thức|thế nào|ra sao)|công thức.*điểm|cách (chấm|tính) điểm', 'rm-ranking', giai_thich_diem),
+    Faq('lam_sao_hon_hang_1', 'Làm sao để gói #2 vượt gói #1?', r'(?=.*(gói|phương án|p-[a-z]|top|hạng))(làm (sao|thế nào|cách nào)|cần (gì|thay đổi|điều kiện)|phải làm gì|muốn)[^?]{0,70}(tốt hơn|vượt|thay thế|xếp trên|lên (hạng|top)|thành (gói )?(top|hạng)|đứng đầu|hơn gói)', 'rm-ranking', lam_sao_hon_hang_1),
     Faq('vi_sao_hang_1', 'Vì sao gói #1 xếp trên gói #2?', r'(vì sao|tại sao|sao).*(xếp|đứng đầu|hạng 1|gói (số )?1|gói đầu|trên)|so sánh.*gói|gói nào (tốt|phù hợp) nhất', 'rm-ranking', vi_sao_hang_1),
     Faq('tong_quan', 'Tóm tắt hồ sơ này', r'tóm tắt|tổng quan|tình hình hồ sơ|hồ sơ này (thế nào|ra sao)', 'rm-decision', tong_quan),
     Faq('thuat_ngu', 'Mức phủ (coverage) là gì?', r'là gì|nghĩa là|mức phủ|coverage|thiếu hụt cơ cấu|\bscf\b|mức an toàn', 'rm-ranking', thuat_ngu),
@@ -495,6 +630,10 @@ def match(question: str) -> Faq | None:
         if f.regex.search(question):
             return f
     return None
+
+
+def by_id(faq_id: str) -> Faq | None:
+    return next((f for f in FAQS if f.id == faq_id), None)
 
 
 def suggestions() -> list[dict[str, str]]:

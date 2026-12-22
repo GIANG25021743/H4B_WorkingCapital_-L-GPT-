@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import number_guard
+import semantic_router
 import whatif_changes
 import rm_faq
 import whatif
@@ -96,6 +97,7 @@ OTHER_CUSTOMER = (
     'Trợ lý chỉ trả lời về hồ sơ đang mở. Muốn xem khách khác, hãy mở hồ sơ đó rồi hỏi lại.'
 )
 SME_ID_RE = re.compile(r'\bSME\s*-?\s*(\d{3,6})\b', re.I)
+CLARIFY = 'Tôi chưa chắc bạn muốn hỏi điều gì. Bạn muốn hỏi một trong các câu sau?\n'
 REJECTED = (
     'Tôi chưa trả lời được câu này một cách chắc chắn từ số liệu hiện có. '
     'Vui lòng xem các bảng dữ liệu trong hồ sơ hoặc chọn câu hỏi gợi ý.'
@@ -322,6 +324,16 @@ def _whatif_answer(
     return {**res, 'nguon': 'whatif_engine', 'modules': ['rm-whatif'], 'whatif': sim_out['so_sanh']}
 
 
+def _clarify(sem: 'semantic_router.Verdict') -> dict[str, Any]:
+    """Không có AI và câu hỏi gần với vài ý định nhưng chưa chắc: gợi ý các câu hỏi chuẩn để RM chọn."""
+    items = [it.canonical for it, _ in sem.candidates[:3]]
+    return {'tra_loi': CLARIFY + '\n'.join(f'- {c}' for c in items), 'nguon': 'he_thong', 'modules': [], 'ngu_nghia': sem.public()}
+
+
+def _understood(sem: 'semantic_router.Verdict') -> str:
+    return f'*Tôi hiểu câu hỏi là: "{sem.canonical}"*\n\n'
+
+
 def _mentions_other_customer(text: str, current_id: str) -> bool:
     """Có mã khách (SMEnnnn) khác với hồ sơ đang mở trong văn bản hay không."""
     cur = SME_ID_RE.search(current_id or '')
@@ -352,12 +364,30 @@ def answer(
         return {**res, 'nguon': 'soan_san', 'modules': [faq.module], 'faq_id': faq.id}
 
     mods = load_modules()
-    names = route_by_keywords(q)
+    # Nhận diện theo ngữ nghĩa cho câu mà quy tắc từ khóa bỏ sót (câu diễn đạt khác với câu mẫu)
+    sem = semantic_router.classify('rm', q)
+    names: list[str] = []
+    if sem is not None:
+        if sem.status == 'out_of_scope':
+            return {'tra_loi': OUT_OF_SCOPE, 'nguon': 'he_thong', 'modules': [], 'ngu_nghia': sem.public()}
+        if sem.status == 'match' and sem.kind == 'faq' and (sem_faq := rm_faq.by_id(sem.id)):
+            res = sem_faq.fn(snapshot, q)
+            res = {**res, 'tra_loi': _understood(sem) + res['tra_loi']}
+            return {**res, 'nguon': 'soan_san', 'modules': [sem_faq.module], 'faq_id': sem_faq.id, 'ngu_nghia': sem.public()}
+        if sem.status == 'match' and sem.kind == 'whatif' and effective_sme_id:
+            res = _whatif_answer(q, history, snapshot, effective_sme_id, db_path, mods)
+            return {**res, 'ngu_nghia': sem.public()}
+        if sem.status == 'match' and sem.kind == 'module' and sem.id in mods:
+            names = [sem.id]
+    if not names:
+        names = route_by_keywords(q)
     try:
         if not names:
             try:
                 names = route_by_llm(q, mods)
             except MissingApiKey:
+                if sem is not None and sem.status == 'ambiguous':
+                    return _clarify(sem)
                 # Không có từ khóa nghiệp vụ nào và chưa có AI để phân loại: coi là ngoài phạm vi hồ sơ này.
                 return {'tra_loi': OUT_OF_SCOPE, 'nguon': 'he_thong', 'modules': []}
         if not names:
@@ -368,6 +398,8 @@ def answer(
         if _mentions_other_customer(json.dumps(res, ensure_ascii=False), effective_sme_id):
             return {'tra_loi': OTHER_CUSTOMER, 'nguon': 'he_thong', 'modules': names}
     except MissingApiKey:
+        if sem is not None and sem.status == 'ambiguous':
+            return _clarify(sem)
         return {'tra_loi': NO_KEY, 'nguon': 'he_thong', 'modules': names}
     except ValueError:
         return {'tra_loi': REJECTED, 'nguon': 'he_thong', 'modules': names}

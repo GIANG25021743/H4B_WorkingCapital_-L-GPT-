@@ -25,6 +25,7 @@ from typing import Any
 
 import number_guard
 import rm_faq
+import semantic_router
 import whatif
 from engine import forecast
 from review import build_review_snapshot
@@ -55,6 +56,10 @@ NO_ANALYSIS = (
     'Hồ sơ của bạn chưa đủ dữ liệu để mình tính số liệu này (cần ít nhất dự báo dòng tiền đủ 26 tuần và các thông tin tài chính cơ bản). '
     'Hãy bổ sung hồ sơ rồi hỏi lại nhé. '
     'Trong lúc đó, bạn vẫn có thể cho mình biết quan điểm về khoản vay sắp tới để mình ghi lại.'
+)
+OUT_OF_SCOPE = (
+    'Câu hỏi này nằm ngoài phạm vi vốn lưu động của doanh nghiệp bạn nên mình không trả lời được. '
+    'Bạn có thể hỏi về nhu cầu vốn, đáy dòng tiền, gói vay phù hợp, lãi suất và chi phí vay, hoặc tính thử giả định.'
 )
 HELP = (
     'Mình chưa hiểu rõ ý bạn. Mình có thể:\n'
@@ -789,6 +794,14 @@ def _run_intent(
     raise ValueError(f'ý định không có nhánh tính số: {intent}')
 
 
+def _clarify(sem: 'semantic_router.Verdict', keep: str) -> dict[str, Any] | None:
+    """Câu gần với vài ý định nhưng chưa chắc và không có AI để phân xử: đưa các câu hỏi chuẩn dưới dạng nút bấm."""
+    chips = [it.canonical for it, _ in sem.candidates[:3] if it.kind == 'intent']
+    if not chips:
+        return None
+    return _reply('Mình chưa chắc bạn muốn hỏi ý nào. Bạn chọn một câu dưới đây hoặc nói rõ hơn nhé.', chips, keep, 'he_thong')
+
+
 def answer(
     message: str,
     sme_id: str,
@@ -922,6 +935,17 @@ def answer(
     # 6. Không quy tắc nào hiểu được câu hỏi: AI tự suy luận để hiểu. Ý định thuộc danh sách thì chạy nhánh tính số tương ứng,
     #    còn lại AI trả lời từ dữ liệu của doanh nghiệp (đầu ra bị kiểm tra như RM).
     chips = {'xac_nhan': CONFIRM_CHIPS, 'uu_tien': PRIORITY_CHIPS, 'the_chap': COLLATERAL_CHIPS}.get(keep, DEFAULT_CHIPS)
+    # 6a. Nhận diện theo ngữ nghĩa (embedding cục bộ) cho câu mà quy tắc từ khóa bỏ sót; không cần AI.
+    #     Chỉ chọn nhánh trong ROUTABLE hoặc từ chối câu ngoài phạm vi; con số vẫn do nhánh tất định tính.
+    sem = semantic_router.classify('sme', rawx)
+    clarify = _clarify(sem, keep) if sem is not None and sem.status == 'ambiguous' else None
+    if sem is not None:
+        if sem.status == 'out_of_scope':
+            return done(_reply(OUT_OF_SCOPE, chips, keep, 'he_thong'))
+        if sem.status == 'match' and sem.kind == 'intent' and sem.id in ROUTABLE:
+            res = _run_intent(sem.id, q, sme_id, snapshot, db_path, history)
+            res['goi_y'], res['pending'] = chips, keep
+            return done(_tag(res, sem.id, 'ngu_nghia'))
     routed = route_intent(rawx, history)
     desc = ''
     if routed and routed[0] in ROUTABLE:
@@ -929,10 +953,10 @@ def answer(
         res['goi_y'], res['pending'] = chips, keep
         return done(_tag(res, routed[0], 'ai', routed[1]))
     if routed and routed[0] == AI_ERROR:
-        return done(_reply(HELP, DEFAULT_CHIPS, keep, 'he_thong'))
+        return done(clarify or _reply(HELP, DEFAULT_CHIPS, keep, 'he_thong'))
     if routed:
         desc = routed[1]
     text = ai_answer(rawx, snapshot, history, views_text(sme_id, db_path))
     if text:
         return done(_tag(_reply(text, chips, keep, 'ai'), 'mo', 'ai', desc))
-    return done(_reply(HELP, DEFAULT_CHIPS, keep, 'he_thong'))
+    return done(clarify or _reply(HELP, DEFAULT_CHIPS, keep, 'he_thong'))
