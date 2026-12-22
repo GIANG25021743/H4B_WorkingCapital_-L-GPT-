@@ -37,9 +37,11 @@ Mỗi phần tử có một trong ba dạng:
    - Chỉ tiêu dạng chọn (phạm vi tư vấn, loại tài sản bảo đảm, cờ có/không, nhóm CIC, ngày): chỉ dùng op "set".
 2. Thay đổi thu hoặc chi của nhiều tuần theo phần trăm: {"weekly": "thu"|"chi", "pct": <số có dấu, âm là giảm>, "weeks": [<số tuần>]} (bỏ "weeks" nếu áp dụng cả 26 tuần).
 3. Thay đổi thu hoặc chi của MỘT tuần: {"week": <số tuần>, "target": "thu"|"chi", "op": "set"|"add"|"sub", "value": <số tiền đồng>}
-4. Kịch bản khách trả chậm hoặc lãi suất vay đổi: {"scenario": "tra_cham_ngay"|"lai_suat_delta_pt", "value": <số>}
-   - tra_cham_ngay: số ngày khách trả chậm (dương), ví dụ "khách trả chậm 30 ngày" là 30.
-   - lai_suat_delta_pt: lãi suất vay đổi bao nhiêu điểm phần trăm, có dấu (giảm 1% là -1, tăng 0,5% là 0.5).
+4. Kịch bản khoản vay, lãi/phí, thu/chi chậm: {"scenario": "tra_cham_ngay"|"gian_han_ncc_ngay"|"lai_suat_delta_pt"|"phi_khoan_vay_delta_pt"|"so_tien_vay_vnd"|"ky_han_vay_ngay"|"ngay_giai_ngan"|"ngay_tra_no", "value": <số hoặc ngày YYYY-MM-DD>}
+   - tra_cham_ngay / gian_han_ncc_ngay: số ngày khách trả chậm / giãn thanh toán nhà cung cấp (dương).
+   - lai_suat_delta_pt / phi_khoan_vay_delta_pt: lãi suất / phí đổi bao nhiêu điểm phần trăm, có dấu (giảm 1% là -1).
+   - so_tien_vay_vnd: số tiền muốn vay (đồng). ky_han_vay_ngay: kỳ hạn vay (số ngày).
+   - ngay_giai_ngan / ngay_tra_no: ngày YYYY-MM-DD.
 """
 
 
@@ -208,13 +210,23 @@ def resolve_changes(changes: Any, question: str, current_case: dict[str, Any]) -
                 item[f'{side}_delta_vnd'] = int(v if op == 'add' else -v)
         elif 'scenario' in ch:
             name = str(ch['scenario'])
-            if name not in ('tra_cham_ngay', 'lai_suat_delta_pt'):
+            valid_scenarios = {
+                'tra_cham_ngay', 'gian_han_ncc_ngay', 'lai_suat_delta_pt', 'phi_khoan_vay_delta_pt',
+                'so_tien_vay_vnd', 'ky_han_vay_ngay', 'ngay_giai_ngan', 'ngay_tra_no',
+            }
+            if name not in valid_scenarios:
                 raise ValueError(f'kịch bản không hợp lệ: {name}')
             if name in overrides:
                 raise ValueError(f'{name}: khai báo hai lần')
-            v = _as_decimal(ch.get('value'), name)
-            _traceable(v, known, name)
-            overrides[name] = int(v) if name == 'tra_cham_ngay' else float(v)
+            if name in ('ngay_giai_ngan', 'ngay_tra_no'):
+                overrides[name] = str(ch.get('value') or '').strip()
+            else:
+                v = _as_decimal(ch.get('value'), name)
+                _traceable(v, known, name)
+                if name in ('tra_cham_ngay', 'gian_han_ncc_ngay', 'so_tien_vay_vnd', 'ky_han_vay_ngay'):
+                    overrides[name] = int(v)
+                else:
+                    overrides[name] = float(v)
         else:
             raise ValueError('thay đổi phải có field, weekly, week hoặc scenario')
 

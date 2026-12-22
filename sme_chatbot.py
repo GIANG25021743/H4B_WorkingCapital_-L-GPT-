@@ -26,6 +26,7 @@ from typing import Any
 import number_guard
 import rm_faq
 import semantic_router
+import sme_proactive
 import whatif
 from engine import forecast
 from review import build_review_snapshot
@@ -82,6 +83,10 @@ CHEAPEST_RE = re.compile(r'rẻ nhất|(?:chi phí|lãi suất|lãi)\s*(?:vay\s*
 NEED_DATE_RE = re.compile(r'ngày cần (?:có )?(?:vốn|tiền)|khi nào (?:cần|phải có) (?:vốn|tiền)|cần (?:vốn|tiền) (?:trước|khi nào)', re.I)
 LOAN_SCENARIO_RE = re.compile(r'\bnếu\b[^?\n]{0,30}\bvay\b', re.I)
 QUESTION_RE = re.compile(r'\?|\b(bao nhiêu|thế nào|như thế nào|là gì|vì sao|tại sao|sao|nào)\b', re.I)
+PROACTIVE_ASK_RE = re.compile(
+    r'hồ sơ có vấn đề|cần làm rõ|kiểm tra hồ sơ|tư vấn tiếp|cần bổ sung gì|còn lưu ý gì|tín hiệu rủi ro',
+    re.I,
+)
 
 
 # ---------------------------------------------------------------- nhận dạng quan điểm
@@ -164,6 +169,29 @@ def _save(sme_id: str, kind: str, value: str, src: str, db_path: Path | str, sav
     saved.append({'kind': kind, 'nhan': KIND_LABELS[kind], 'gia_tri': describe_view(kind, value)})
 
 
+def _views_dict(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, str]:
+    if not sme_id:
+        return {}
+    return {v['kind']: v['value'] for v in list_sme_views(sme_id, db_path=db_path)}
+
+
+def _save_clarification(
+    sme_id: str, tag: str, answer_text: str, src: str, db_path: Path | str, saved: list[dict[str, str]],
+) -> None:
+    """Lưu câu trả lời xác minh theo nhãn [tag] vào mục ghi_chu, giữ lại các nhãn đã lưu trước đó."""
+    clean = ' '.join(answer_text.strip().split())
+    if not clean:
+        return
+    line = f'[{tag}]: {clean}'
+    existing = _views_dict(sme_id, db_path).get('ghi_chu', '')
+    kept = [ln for ln in existing.splitlines() if ln.strip() and not ln.strip().startswith(f'[{tag}]:')]
+    kept.append(line)
+    combined = '\n'.join(kept)
+    if len(combined) > 1000:
+        combined = combined[-1000:]
+    _save(sme_id, 'ghi_chu', combined, src, db_path, saved)
+
+
 def views_for_display(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH) -> list[dict[str, str]]:
     return [
         {'kind': v['kind'], 'nhan': KIND_LABELS[v['kind']], 'gia_tri': describe_view(v['kind'], v['value']), 'created_at': v['created_at']}
@@ -197,7 +225,13 @@ def fresh_snapshot(sme_id: str, db_path: Path | str = DEFAULT_DB_PATH) -> dict[s
         summary, _ = forecast(case, inp['weekly'])
     except (ValueError, KeyError):
         return None
-    return {'cashflow': summary, 'sme_summary': bundle['tables'].get('financial_assessment') or {}, 'ranking': []}
+    return {
+        'cashflow': summary,
+        'sme_summary': bundle['tables'].get('financial_assessment') or {},
+        'ho_so_tin_dung': bundle['tables'].get('credit_collateral') or {},
+        'documents': bundle['tables'].get('credit_file_items') or [],
+        'ranking': [],
+    }
 
 
 def _cf(snapshot: dict[str, Any] | None) -> dict[str, Any]:
@@ -578,33 +612,14 @@ def _whatif_answer(
         sim = whatif.simulate_whatif(sme_id, overrides, base_snapshot=snapshot, db_path=db_path)
     except (ValueError, KeyError) as exc:
         return {'tra_loi': f'Mình chưa tính thử được với giả định này: {exc}', 'nguon': 'he_thong'}
-    ss = sim['so_sanh']
-    need, day = ss['nhu_cau_von_vnd'], ss['day_dong_tien_vnd']
-    diff = f" ({need['chenh_lech']:+,} đ)".replace(',', '.') if need['chenh_lech'] else ' (không đổi)'
-    lines = [
-        '**Kết quả tính thử** (chỉ mô phỏng, hồ sơ thật của bạn không bị thay đổi):',
-        '- Giả định: ' + '; '.join(ss['thay_doi_ap_dung']) + '.',
-        f"- Nhu cầu vốn: {rm_faq.vnd(need['goc'])} → **{rm_faq.vnd(need['gia_dinh'])}**{diff}.",
-        f"- Đáy dòng tiền: {rm_faq.vnd(day['goc'])} (tuần {day['tuan_goc']}) → **{rm_faq.vnd(day['gia_dinh'])}** (tuần {day['tuan_gia_dinh']}).",
-        '- Kết luận: ' + rm_faq.VERDICT_TEXT.get(ss['ket_luan_an_toan']['goc'], '—') + ' → **'
-        + rm_faq.VERDICT_TEXT.get(ss['ket_luan_an_toan']['gia_dinh'], '—') + '**.',
-    ]
-    top = ss['top_3_gia_dinh']
-    if top:
-        p = top[0]
-        lines.append(f"- Gói đứng đầu theo giả định: {p['ma_san_pham']} (tối đa {rm_faq.vnd(p['so_tien_tai_tro_vnd'])}, chi phí ước tính {rm_faq.vnd(p['chi_phi_uoc_tinh_vnd'])}).")
-    if ss['goi_moi_dat_dieu_kien']:
-        lines.append('- Gói đạt điều kiện thêm: ' + ', '.join(ss['goi_moi_dat_dieu_kien']) + '.')
-    if ss['goi_bi_loai_them']:
-        lines.append('- Gói bị loại thêm: ' + ', '.join(ss['goi_bi_loai_them']) + '.')
-    lines.append(DISCLAIMER)
-    return {'tra_loi': '\n'.join(lines), 'nguon': 'tinh_thu'}
+    formatted = whatif.format_whatif_deterministic(sim)
+    return {'tra_loi': formatted['tra_loi'] + '\n' + DISCLAIMER, 'nguon': 'tinh_thu', 'whatif': sim['so_sanh']}
 
 
 # ---------------------------------------------------------------- hội thoại
 
-def start(snapshot: dict[str, Any] | None) -> dict[str, Any]:
-    """Lời mở đầu: xác nhận lại nhu cầu vốn mà engine tính được, rồi hỏi ưu tiên của doanh nghiệp."""
+def start(snapshot: dict[str, Any] | None, sme_id: str = '', db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any]:
+    """Lời mở đầu: xác nhận lại nhu cầu vốn mà engine tính được, nêu các tín hiệu rủi ro ưu tiên và hỏi ưu tiên của doanh nghiệp."""
     cf = _cf(snapshot)
     if not cf:
         return {
@@ -612,26 +627,34 @@ def start(snapshot: dict[str, Any] | None) -> dict[str, Any]:
                 'Chào bạn, mình là trợ lý hỗ trợ tính toán vốn lưu động. Hồ sơ của bạn chưa được phân tích nên mình chưa có số liệu dòng tiền. '
                 'Bạn vẫn có thể cho mình biết quan điểm về khoản vay sắp tới (số tiền, ngày cần vốn, điều bạn ưu tiên), mình sẽ ghi lại.'
             ),
-            'goi_y': PRIORITY_CHIPS, 'pending': '', 'nguon': 'he_thong', 'da_luu': [],
+            'goi_y': PRIORITY_CHIPS, 'pending': '', 'nguon': 'he_thong', 'da_luu': [], 'tin_hieu_chu_dong': [],
         }
+    views = _views_dict(sme_id, db_path) if sme_id else {}
+    highlights, signals = sme_proactive.opening_highlights(snapshot, views)
     need = int(cf.get('nhu_cau_von_btc_vnd') or 0)
     if not need:
+        msg = (
+            'Chào bạn. Theo dòng tiền dự báo, hiện doanh nghiệp **chưa cần vay vốn**. '
+            'Bạn có thể hỏi mình cách tính, thử các giả định, hoặc cho mình biết quan điểm về việc vay sắp tới.'
+        )
+        if highlights:
+            msg += '\n\n' + highlights
         return {
-            'tra_loi': (
-                'Chào bạn. Theo dòng tiền dự báo, hiện doanh nghiệp **chưa cần vay vốn**. '
-                'Bạn có thể hỏi mình cách tính, thử các giả định, hoặc cho mình biết quan điểm về việc vay sắp tới.'
-            ),
-            'goi_y': DEFAULT_CHIPS, 'pending': '', 'nguon': 'he_thong', 'da_luu': [],
+            'tra_loi': msg,
+            'goi_y': DEFAULT_CHIPS, 'pending': '', 'nguon': 'he_thong', 'da_luu': [], 'tin_hieu_chu_dong': signals,
         }
     nd = need_date(snapshot)
     when = f' và cần có vốn trước ngày **{_iso_to_vn(nd)}**' if nd else ''
+    msg = (
+        'Trước khi xếp hạng phương án, mình xin xác nhận lại nhu cầu vốn. '
+        f'Theo dòng tiền dự báo, doanh nghiệp cần bổ sung khoảng **{rm_faq.vnd(need)}**{when}. '
+        'Thông tin này đã khớp với kế hoạch của bạn chưa?'
+    )
+    if highlights:
+        msg += '\n\n' + highlights
     return {
-        'tra_loi': (
-            'Trước khi xếp hạng phương án, mình xin xác nhận lại nhu cầu vốn. '
-            f'Theo dòng tiền dự báo, doanh nghiệp cần bổ sung khoảng **{rm_faq.vnd(need)}**{when}. '
-            'Thông tin này đã khớp với kế hoạch của bạn chưa?'
-        ),
-        'goi_y': CONFIRM_CHIPS, 'pending': 'xac_nhan', 'nguon': 'he_thong', 'da_luu': [],
+        'tra_loi': msg,
+        'goi_y': CONFIRM_CHIPS, 'pending': 'xac_nhan', 'nguon': 'he_thong', 'da_luu': [], 'tin_hieu_chu_dong': signals,
     }
 
 
@@ -826,7 +849,20 @@ def answer(
         res['da_luu'] = saved
         if dien_giai:
             res['dien_giai'] = dien_giai
+        if snapshot and 'tin_hieu_chu_dong' not in res:
+            res['tin_hieu_chu_dong'] = sme_proactive.detect_signals(snapshot, _views_dict(sme_id, db_path))
         return res
+
+    def _next_proactive_reply(prefix: str, exclude_ids: set[str] | None = None, keep_empty_pending: bool = False) -> dict[str, Any]:
+        nxt = sme_proactive.next_proactive_prompt(snapshot, _views_dict(sme_id, db_path), exclude_ids=exclude_ids)
+        if not nxt:
+            return _reply(prefix + 'Bạn muốn hỏi thêm số liệu nào không?', DEFAULT_CHIPS, '', 'he_thong')
+        return _reply(
+            prefix + '\n\n' + nxt['tra_loi'],
+            nxt['goi_y'] or DEFAULT_CHIPS,
+            '' if keep_empty_pending else nxt['pending'],
+            'he_thong',
+        ) | {'tin_hieu_chu_dong': nxt['tin_hieu_chu_dong']}
 
     # 1. Câu trả lời cho câu hỏi đang chờ
     if pending == 'xac_nhan':
@@ -843,7 +879,9 @@ def answer(
         amt = whatif._parse_vnd(q)
         if amt and 0 < amt <= 1_000_000_000_000:
             _save(sme_id, 'so_tien_mong_muon', str(amt), raw, db_path, saved)
-            return done(_reply('Bạn cần có vốn trước ngày nào? Ví dụ: 25/12/2026.', [], 'ngay', 'he_thong'))
+            nd_known = need_date(snapshot)
+            nd_hint = f' (Hệ thống đang ghi nhận mốc {_iso_to_vn(nd_known)}; bạn có thể nhập lại hoặc chọn ngày khác).' if nd_known else ' Ví dụ: 25/12/2026.'
+            return done(_reply('Bạn cần có vốn trước ngày nào?' + nd_hint, [], 'ngay', 'he_thong'))
     elif pending == 'ngay':
         d = parse_date(q, ref)
         if d:
@@ -853,12 +891,47 @@ def answer(
         pr = parse_priority(q)
         if pr:
             _save(sme_id, 'uu_tien', pr, raw, db_path, saved)
-            return done(_reply('Mình đã ghi nhận ưu tiên của bạn. Bạn có sẵn sàng dùng tài sản bảo đảm (thế chấp) cho khoản vay không?', COLLATERAL_CHIPS, 'the_chap', 'he_thong'))
+            cred = (snapshot or {}).get('ho_so_tin_dung') or {}
+            col_type = str(cred.get('loai_tsbd') or '')
+            col_val = int(cred.get('gia_tri_tsbd_vnd') or 0)
+            if col_type and col_type != 'khong' and col_val > 0:
+                col_name = sme_proactive.COLLATERAL_LABELS.get(col_type, col_type)
+                q_col = (
+                    f'Mình đã ghi nhận ưu tiên của bạn. Hệ thống đã có thông tin tài sản bảo đảm của bạn ({col_name}, {rm_faq.vnd(col_val)}). '
+                    'Bạn có sẵn sàng dùng tài sản này (hoặc bổ sung thêm) để thế chấp cho khoản vay không?'
+                )
+            else:
+                q_col = 'Mình đã ghi nhận ưu tiên của bạn. Bạn có sẵn sàng dùng tài sản bảo đảm (thế chấp) cho khoản vay không?'
+            return done(_reply(q_col, COLLATERAL_CHIPS, 'the_chap', 'he_thong'))
     elif pending == 'the_chap':
         col = parse_collateral(q)
         if col:
             _save(sme_id, 'san_sang_the_chap', col, raw, db_path, saved)
-            return done(_reply('Cảm ơn bạn, mình đã lưu quan điểm của bạn để chuyên viên ngân hàng tham khảo. Bạn muốn hỏi thêm số liệu nào không?', DEFAULT_CHIPS, '', 'he_thong'))
+            return done(_next_proactive_reply('Cảm ơn bạn, mình đã lưu quan điểm của bạn để chuyên viên ngân hàng tham khảo. ', keep_empty_pending=True))
+    elif pending in sme_proactive.CLARIFICATION_TAGS:
+        if pending == 'bo_sung_chung_tu' and re.search(r'hướng dẫn|chuẩn bị|cách|làm sao', q):
+            _save_clarification(sme_id, sme_proactive.CLARIFICATION_TAGS[pending], 'Đã xem hướng dẫn bổ sung chứng từ', raw, db_path, saved)
+            return done(_next_proactive_reply(sme_proactive.doc_guidance_text(snapshot)))
+        if pending == 'xac_nhan_thoi_diem':
+            d = parse_date(q, ref)
+            if d:
+                _save(sme_id, 'ngay_can_von', d.isoformat(), raw, db_path, saved)
+                _save_clarification(sme_id, sme_proactive.CLARIFICATION_TAGS[pending], f'Cần vốn trước {_iso_to_vn(d.isoformat())}', raw, db_path, saved)
+                return done(_next_proactive_reply('Mình đã cập nhật mốc cần vốn của bạn. '))
+            if re.search(r'sớm hơn|thay đổi|khác', q):
+                return done(_reply('Bạn muốn có vốn trước ngày nào? Ví dụ: 25/12/2026.', [], 'ngay', 'he_thong'))
+            nd_known = need_date(snapshot)
+            if nd_known:
+                _save(sme_id, 'ngay_can_von', nd_known, raw, db_path, saved)
+            _save_clarification(sme_id, sme_proactive.CLARIFICATION_TAGS[pending], raw, raw, db_path, saved)
+            return done(_next_proactive_reply('Mình đã ghi nhận xác nhận thời điểm cần vốn của bạn. '))
+        _save_clarification(sme_id, sme_proactive.CLARIFICATION_TAGS[pending], raw, raw, db_path, saved)
+        return done(_next_proactive_reply('Mình đã ghi nhận thông tin xác minh của bạn để chuyên viên (RM) tham khảo. '))
+    elif pending == 'mo_phong_rui_ro' and not is_whatif_question(q):
+        if re.search(r'^(?:có|đồng ý|ok|chạy thử|mô phỏng|thử đi)', q):
+            res = _whatif_answer('Nếu thu giảm 5% và chi tăng 5% thì sao?', sme_id, snapshot, db_path, history)
+            return done(_tag(_reply(res['tra_loi'], DEFAULT_CHIPS, '', res['nguon']), 'gia_dinh', 'quy_tac'))
+        return done(_next_proactive_reply('Đã rõ. Bạn có thể gõ bất kỳ giả định nào (ví dụ: "Nếu thu tăng 10% thì sao?") bất cứ lúc nào. ', exclude_ids={'repayment_risk'}))
 
     # 1b. Tin nhắn ngắn hoặc nối tiếp ("còn gói thứ hai?", "2 tỷ", "vậy 90 ngày?", "ừ"): AI viết lại thành câu đầy đủ từ lịch sử.
     #     Câu viết lại chỉ dùng cho tính số, giả định và trả lời mở. Việc lưu quan điểm vẫn dựa trên lời gốc của người dùng.
@@ -867,18 +940,13 @@ def answer(
         if rewritten:
             rawx, q, dien_giai = rewritten, _norm(rewritten), rewritten
 
-    # 2a. "Nếu vay X thì...": engine chỉ tính chi phí theo số tiền tùy ý, chưa mô phỏng lại dòng tiền theo số tiền đó
-    if LOAN_SCENARIO_RE.search(q) and whatif._parse_vnd(re.sub(r'\d+\s*(?:ngày|tuần|tháng)', ' ', q)):
-        note = (
-            '\n- Lưu ý: hệ thống chưa mô phỏng lại dòng tiền theo số tiền vay tùy ý. '
-            'Số dư sau khi vay chỉ được tính theo mức tối đa của từng gói trong bảng xếp hạng.'
-        )
-        return done(_tag(_reply(_cost_answer(q, snapshot, db_path) + note + '\n' + DISCLAIMER), 'chi_phi', 'quy_tac'))
-
-    # 2b. Tính thử giả định (không lưu quan điểm từ câu giả định)
-    if is_whatif_question(q):
+    # 2. Tính thử giả định (bao gồm câu hỏi "Nếu tôi vay X tỷ thì...": chạy lại toàn bộ dòng tiền sau vay)
+    if is_whatif_question(q) or (LOAN_SCENARIO_RE.search(q) and whatif._parse_vnd(re.sub(r'\d+\s*(?:ngày|tuần|tháng)', ' ', q))):
         res = _whatif_answer(q, sme_id, snapshot, db_path, history)
-        return done(_tag(_reply(res['tra_loi'], DEFAULT_CHIPS, '', res['nguon']), 'gia_dinh', 'quy_tac'))
+        out = _reply(res['tra_loi'], DEFAULT_CHIPS, '', res['nguon'])
+        if 'whatif' in res:
+            out['whatif'] = res['whatif']
+        return done(_tag(out, 'gia_dinh', 'quy_tac'))
 
     # 3. Quan điểm nêu trong câu khẳng định (câu hỏi thì không lưu). Chỉ đọc lời gốc (q0), không đọc câu AI viết lại.
     is_question = bool(QUESTION_RE.search(q0))
@@ -898,8 +966,21 @@ def answer(
             _save(sme_id, 'san_sang_the_chap', col, raw, db_path, saved)
         if saved:
             lines = ['Mình đã ghi nhận:'] + [f"- {s['nhan']}: **{s['gia_tri']}**" for s in saved]
+            need = int(_cf(snapshot).get('nhu_cau_von_btc_vnd') or 0)
+            if amt and need > 0 and abs(amt - need) >= max(50_000_000, int(need * 0.10)):
+                lines.append(
+                    f'\nSố tiền bạn nêu (**{rm_faq.vnd(amt)}**) đang chênh lệch so với kết quả hệ thống tính từ dòng tiền (**{rm_faq.vnd(need)}**). '
+                    'Nguyên nhân chính của sự chênh lệch này là gì?'
+                )
+                return done(_tag(_reply('\n'.join(lines), ['Có đơn hàng mới chưa nhập', 'Có khoản chi phát sinh thêm', 'Muốn dự phòng thêm tiền mặt'], 'nguyen_nhan_chenh_lech', 'quan_diem'), 'ghi_quan_diem', 'quy_tac'))
             lines.append('Bạn có thể nói lại bất cứ lúc nào để cập nhật.')
             return done(_tag(_reply('\n'.join(lines), DEFAULT_CHIPS, '', 'quan_diem'), 'ghi_quan_diem', 'quy_tac'))
+
+    if PROACTIVE_ASK_RE.search(q):
+        nxt = sme_proactive.next_proactive_prompt(snapshot, _views_dict(sme_id, db_path))
+        if nxt:
+            return done(_reply(nxt['tra_loi'], nxt['goi_y'] or DEFAULT_CHIPS, nxt['pending'], 'he_thong') | {'tin_hieu_chu_dong': nxt['tin_hieu_chu_dong']})
+        return done(_reply('Hiện hồ sơ chưa còn điểm bất thường nào cần làm rõ thêm.', DEFAULT_CHIPS, '', 'he_thong'))
 
     # 4. Tính số liệu. Quy tắc chọn nhánh trước; nếu câu có dấu hiệu quy tắc hiểu chưa đủ thì AI xem lại ý định.
     # AI chỉ chọn trong danh sách đóng (hoặc 'mo'), con số vẫn do nhánh tất định tính.

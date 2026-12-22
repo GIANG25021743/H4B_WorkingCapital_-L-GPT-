@@ -118,6 +118,7 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
     if not e['dat_danh_gia_so_bo']: flags.append('BASELINE_REJECTED')
     if not e['kip_tien_do'] or disb>day(e['ngay_chi_dung_de_tinh']): flags.append('LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED')
     if exceeds_multiple(e['so_ngay_su_dung_von'],e['ky_han_toi_da_ngay'],3,2): flags.append('TENOR_EXCEEDED')
+    if c.get('whatif_so_tien_vay_vnd') not in (None,'') and amount>int(e.get('han_muc_toi_da_kha_dung_vnd') or amount): flags.append('EXCEEDS_PRODUCT_LIMIT')
     if amount<s['nhu_cau_von_btc_vnd']: flags.append('FUNDING_GAP_UNVERIFIED')
     if s['thieu_hut_co_cau']: flags.append('STRUCTURAL_DEFICIT')
     receipt_delays={}

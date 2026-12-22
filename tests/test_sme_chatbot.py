@@ -176,8 +176,9 @@ class SmeChatbotRoutingTests(SmeChatbotTests):
 
     def test_if_borrow_amount_is_not_answered_with_unchanged_trough(self) -> None:
         res = self.ask('Nếu tôi vay 2 tỷ thì dòng tiền thế nào?')
+        self.assertEqual(res['nguon'], 'tinh_thu')
         self.assertIn(sme_chatbot.rm_faq.vnd(2_000_000_000), res['tra_loi'])
-        self.assertIn('chưa mô phỏng lại dòng tiền', res['tra_loi'])
+        self.assertIn('Dòng tiền sau vay', res['tra_loi'])
         self.assertEqual(res['da_luu'], [])
 
     def test_need_date_question(self) -> None:

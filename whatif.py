@@ -252,6 +252,52 @@ def apply_overrides(bundle: dict[str, Any], overrides: dict[str, Any]) -> tuple[
 
     # Kịch bản không thuộc hồ sơ: lãi suất đổi x điểm %, mọi khoản thu trả nợ về trễ N ngày (engine đọc qua khóa whatif_*)
     case_eng = sim['engine_inputs']['case']
+    if overrides.get('so_tien_vay_vnd') is not None:
+        amt = int(round(float(overrides['so_tien_vay_vnd'])))
+        if isinstance(overrides['so_tien_vay_vnd'], bool) or amt <= 0 or amt > 1_000_000_000_000:
+            raise ValueError(f'so_tien_vay_vnd phải lớn hơn 0 và hợp lệ: {overrides["so_tien_vay_vnd"]}')
+        case_eng['whatif_so_tien_vay_vnd'] = str(amt)
+        applied.append(f'Số tiền vay giả định: {_vnd(amt)}')
+    if overrides.get('ky_han_vay_ngay') is not None:
+        kd = overrides['ky_han_vay_ngay']
+        if isinstance(kd, bool) or not isinstance(kd, (int, float)) or int(kd) != kd or not 7 <= int(kd) <= 365:
+            raise ValueError(f'ky_han_vay_ngay phải là số ngày nguyên trong [7, 365]: {kd}')
+        case_eng['whatif_ky_han_vay_ngay'] = str(int(kd))
+        applied.append(f'Kỳ hạn vay giả định: {int(kd)} ngày')
+    if overrides.get('ngay_giai_ngan'):
+        ng = str(overrides['ngay_giai_ngan']).strip()
+        date.fromisoformat(ng)
+        case_eng['whatif_ngay_giai_ngan'] = ng
+        applied.append(f'Ngày giải ngân giả định: {ng}')
+    if overrides.get('ngay_tra_no'):
+        nt = str(overrides['ngay_tra_no']).strip()
+        date.fromisoformat(nt)
+        case_eng['whatif_ngay_tra_no'] = nt
+        applied.append(f'Ngày trả nợ giả định: {nt}')
+    if overrides.get('phi_khoan_vay_delta_pt') is not None:
+        dp = overrides['phi_khoan_vay_delta_pt']
+        if isinstance(dp, bool) or not isinstance(dp, (int, float)) or not -10 <= dp <= 10 or dp == 0:
+            raise ValueError(f'phi_khoan_vay_delta_pt phải khác 0 trong [-10, +10] điểm phần trăm: {dp}')
+        case_eng['whatif_phi_delta_pt'] = str(dp)
+        applied.append(f'Phí khoản vay: {dp:+g} điểm phần trăm (không thấp hơn 0%)')
+    if overrides.get('gian_han_ncc_ngay') is not None:
+        gd = overrides['gian_han_ncc_ngay']
+        if isinstance(gd, bool) or not isinstance(gd, (int, float)) or int(gd) != gd or not 1 <= int(gd) <= 180:
+            raise ValueError(f'gian_han_ncc_ngay phải là số ngày nguyên trong [1, 180]: {gd}')
+        shift_w = max(1, int(round(int(gd) / 7)))
+        weekly_tbl = sim['tables'].get('weekly_cashflow_forecasts') or []
+        weekly_eng = sim['engine_inputs'].get('weekly') or []
+        orig_out = [int(r['chi_ky_vong_vnd']) for r in weekly_eng]
+        new_out = [0] * len(orig_out)
+        for idx, val in enumerate(orig_out):
+            dst = idx + shift_w
+            if dst < len(new_out):
+                new_out[dst] += val
+        for idx, val in enumerate(new_out):
+            weekly_eng[idx]['chi_ky_vong_vnd'] = str(val)
+            if idx < len(weekly_tbl):
+                weekly_tbl[idx]['chi_ky_vong_vnd'] = val
+        applied.append(f'Giãn thanh toán nhà cung cấp: dời chi {int(gd)} ngày (~{shift_w} tuần)')
     if overrides.get('lai_suat_delta_pt') is not None:
         d = overrides['lai_suat_delta_pt']
         if isinstance(d, bool) or not isinstance(d, (int, float)) or not -20 <= d <= 20 or d == 0:
@@ -273,11 +319,70 @@ def apply_overrides(bundle: dict[str, Any], overrides: dict[str, Any]) -> tuple[
 def _compact_top(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     keys = (
         'hang', 'ma_san_pham', 'nha_cung_cap', 'nhom_phu', 'diem',
-        'so_tien_tai_tro_vnd', 'ty_le_dap_ung', 'chi_phi_uoc_tinh_vnd',
+        'so_tien_tai_tro_vnd', 'ty_le_dap_ung', 'tien_lai_vnd', 'phi_khoan_vay_vnd', 'chi_phi_uoc_tinh_vnd',
+        'repayment_total_vnd', 'ngay_giai_ngan_gia_dinh', 'ngay_tra_no_tham_chieu', 'so_ngay_su_dung_von',
+        'post_min_balance_vnd', 'stress_5pct_min_vnd', 'stress_delay14_min_vnd',
         'safety_status', 'safety_blockers', 'stress_risk',
         'lai_suat_nam', 'stress_delay_min_vnd', 'delay_simulation_status', 'delayed_beyond',
     )
     return [{k: r.get(k) for k in keys} for r in (rows or [])[:TOP_N]]
+
+
+def _offer_summary(row: dict[str, Any] | None, buf: int) -> dict[str, Any] | None:
+    if not row:
+        return None
+    post_min = row.get('post_min_balance_vnd')
+    post_min_i = int(post_min) if post_min not in (None, '') else None
+    blockers = [b for b in str(row.get('safety_blockers') or '').split('|') if b]
+    return {
+        'ma_san_pham': row.get('ma_san_pham'),
+        'so_tien_vay_vnd': int(row.get('so_tien_tai_tro_vnd') or 0),
+        'tien_lai_vnd': int(row.get('tien_lai_vnd') or 0),
+        'phi_khoan_vay_vnd': int(row.get('phi_khoan_vay_vnd') or 0),
+        'chi_phi_uoc_tinh_vnd': int(row.get('chi_phi_uoc_tinh_vnd') or 0),
+        'tong_phai_tra_vnd': int(row.get('repayment_total_vnd') or 0),
+        'ngay_giai_ngan': row.get('ngay_giai_ngan_gia_dinh'),
+        'ngay_dao_han': row.get('ngay_tra_no_tham_chieu'),
+        'so_ngay_su_dung_von': int(row.get('so_ngay_su_dung_von') or 0),
+        'so_du_thap_nhat_sau_vay_vnd': post_min_i,
+        'giu_duoc_muc_an_toan': (post_min_i >= buf) if post_min_i is not None else False,
+        'tra_no_dung_han': not any(b in blockers for b in ('POST_FINANCING_NEGATIVE', 'NAMED_SOURCE_INSUFFICIENT', 'SCHEDULE_OUTSIDE_HORIZON')),
+        'vuot_han_muc_san_pham': 'EXCEEDS_PRODUCT_LIMIT' in blockers,
+        'stress_5pct_min_vnd': row.get('stress_5pct_min_vnd'),
+        'stress_delay14_min_vnd': row.get('stress_delay14_min_vnd'),
+        'stress_risk': bool(row.get('stress_risk')),
+        'safety_blockers': blockers,
+    }
+
+
+def _explain_impact(so_sanh: dict[str, Any]) -> list[str]:
+    notes: list[str] = []
+    need = so_sanh['nhu_cau_von_vnd']
+    if need['chenh_lech'] < 0:
+        notes.append(f"Nhu cầu vốn giảm {_vnd(abs(need['chenh_lech']))} giúp giảm áp lực vay và chi phí tài chính.")
+    elif need['chenh_lech'] > 0:
+        notes.append(f"Nhu cầu vốn tăng thêm {_vnd(need['chenh_lech'])}, đòi hỏi hạn mức/tài sản bảo đảm cao hơn hoặc nguồn vốn đối ứng.")
+
+    ct = so_sanh.get('chi_tiet_tai_tro') or {}
+    sim_o = ct.get('gia_dinh')
+    goc_o = ct.get('goc')
+    if sim_o:
+        if sim_o['vuot_han_muc_san_pham']:
+            notes.append(f"Rủi ro hạn mức: số tiền vay giả định vượt trần/tỷ lệ ứng tối đa của gói {sim_o['ma_san_pham']}.")
+        if not sim_o['giu_duoc_muc_an_toan'] and sim_o['so_du_thap_nhat_sau_vay_vnd'] is not None:
+            notes.append(
+                f"Rủi ro thanh khoản: số dư thấp nhất sau vay ({_vnd(sim_o['so_du_thap_nhat_sau_vay_vnd'])}) xuống dưới mức đệm an toàn."
+            )
+        elif sim_o['giu_duoc_muc_an_toan']:
+            notes.append(
+                f"Khả năng trả nợ khả thi trên kịch bản cơ sở: số dư sau vay vẫn giữ trên mức an toàn ({_vnd(sim_o['so_du_thap_nhat_sau_vay_vnd'])})."
+            )
+        if sim_o['stress_risk']:
+            notes.append('Cảnh báo stress test: phương án vẫn có rủi ro thiếu hụt nếu thu giảm 5%/chi tăng 5% hoặc thu chậm 14 ngày.')
+        if goc_o and sim_o['chi_phi_uoc_tinh_vnd'] != goc_o['chi_phi_uoc_tinh_vnd']:
+            diff_c = sim_o['chi_phi_uoc_tinh_vnd'] - goc_o['chi_phi_uoc_tinh_vnd']
+            notes.append(f"Chi phí vay thay đổi {diff_c:+,} đ (tổng phải trả {_vnd(sim_o['tong_phai_tra_vnd'])}).".replace(',', '.'))
+    return notes
 
 
 def simulate_whatif(
@@ -355,6 +460,11 @@ def simulate_whatif(
     base_need = int(base_snapshot.get('nhu_cau_von_vnd') or 0)
     sim_need = int(sim_snap.get('nhu_cau_von_vnd') or 0)
 
+    base_top_row = (base_snapshot.get('ranking') or [None])[0]
+    sim_top_row = (sim_snap.get('ranking') or [None])[0]
+    base_buf = int(base_snapshot.get('muc_an_toan_vnd') or 0)
+    sim_buf = int(sim_snap.get('muc_an_toan_vnd') or 0)
+
     so_sanh = {
         'thay_doi_ap_dung': applied_changes,
         'ket_luan_an_toan': {
@@ -367,8 +477,8 @@ def simulate_whatif(
             'chenh_lech': sim_need - base_need,
         },
         'muc_an_toan_vnd': {
-            'goc': int(base_snapshot.get('muc_an_toan_vnd') or 0),
-            'gia_dinh': int(sim_snap.get('muc_an_toan_vnd') or 0),
+            'goc': base_buf,
+            'gia_dinh': sim_buf,
         },
         'day_dong_tien_vnd': {
             'goc': base_cf.get('so_du_thap_nhat_vnd'),
@@ -386,9 +496,14 @@ def simulate_whatif(
         },
         'top_3_goc': _compact_top(base_snapshot.get('ranking') or []),
         'top_3_gia_dinh': _compact_top(sim_snap.get('ranking') or []),
+        'chi_tiet_tai_tro': {
+            'goc': _offer_summary(base_top_row, base_buf),
+            'gia_dinh': _offer_summary(sim_top_row, sim_buf),
+        },
         'goi_moi_dat_dieu_kien': sorted(base_rej - sim_rej),
         'goi_bi_loai_them': sorted(sim_rej - base_rej),
     }
+    so_sanh['giai_thich_tac_dong'] = _explain_impact(so_sanh)
 
     return {
         'thay_doi_ap_dung': applied_changes,
@@ -551,10 +666,19 @@ def parse_whatif_from_text(question: str) -> dict[str, Any]:
     if week_ovs:
         wa['week_overrides'] = week_ovs
 
-    # 9c. Khách trả chậm N ngày / lãi suất tăng giảm x%
+    # 9c. Khách trả chậm N ngày / lãi suất / phí / giãn nhà cung cấp / tham số khoản vay
     days = _parse_delay_days(q)
     if days is not None:
-        ov['tra_cham_ngay'] = days
+        if re.search(r'nhà cung cấp|ncc|phải trả', q):
+            ov['gian_han_ncc_ngay'] = days
+        else:
+            ov['tra_cham_ngay'] = days
+    m_ncc = re.search(r'(?:giãn|dời|lùi|hoãn)[^.,;?\n]{0,25}?(?:nhà cung cấp|ncc|thanh toán đầu ra|phải trả)[^.,;?\n]{0,20}?(\d{1,3})\s*(ngày|tuần|tháng)', q)
+    if m_ncc:
+        ncc_days = int(m_ncc.group(1)) * {'ngày': 1, 'tuần': 7, 'tháng': 30}[m_ncc.group(2)]
+        if 1 <= ncc_days <= 180:
+            ov['gian_han_ncc_ngay'] = ncc_days
+
     m = (
         re.search(r'lãi suất[^.,;?\n]{0,25}?(tăng|giảm)\s*(?:thêm\s*|đi\s*)?(\d+(?:[.,]\d+)?)\s*(?:%|điểm|đpt|pt)', q)
         or re.search(r'(tăng|giảm)\s*lãi suất[^.,;?\n]{0,20}?(\d+(?:[.,]\d+)?)\s*(?:%|điểm|đpt|pt)', q)
@@ -563,6 +687,35 @@ def parse_whatif_from_text(question: str) -> dict[str, Any]:
         pts = float(m.group(2).replace(',', '.'))
         if 0 < pts <= 20:
             ov['lai_suat_delta_pt'] = pts if m.group(1) == 'tăng' else -pts
+
+    m_fee = re.search(r'phí(?:\s*khoản)?\s*vay[^.,;?\n]{0,25}?(tăng|giảm)\s*(?:thêm\s*|đi\s*)?(\d+(?:[.,]\d+)?)\s*(?:%|điểm|đpt|pt)', q)
+    if m_fee:
+        pts = float(m_fee.group(2).replace(',', '.'))
+        if 0 < pts <= 10:
+            ov['phi_khoan_vay_delta_pt'] = pts if m_fee.group(1) == 'tăng' else -pts
+
+    m_loan = re.search(r'(?:nếu|giả sử|thử)?[^.,;?\n]{0,20}?\bvay\s*(?:khoảng|tầm|số tiền)?\s*(\d[\d.,]*\s*(?:tỷ|ty|tỉ|triệu|trieu|tr)\b)', q)
+    if m_loan:
+        amt = _parse_vnd(m_loan.group(1))
+        if amt and 0 < amt <= 1_000_000_000_000:
+            ov['so_tien_vay_vnd'] = amt
+
+    m_tenor = re.search(r'(?:kỳ hạn|trong thời gian|thời hạn|vay[^.,;?\n]{0,25}?trong)\s*(\d{1,3})\s*(ngày|tuần|tháng)', q)
+    if m_tenor:
+        kd = int(m_tenor.group(1)) * {'ngày': 1, 'tuần': 7, 'tháng': 30}[m_tenor.group(2)]
+        if 7 <= kd <= 365:
+            ov['ky_han_vay_ngay'] = kd
+
+    for pat, key in (
+        (r'giải ngân[^.,;?\n]{0,15}?(?:ngày\s*)?(\d{1,2})\s*[/\-]\s*(\d{1,2})\s*[/\-]\s*(\d{4})', 'ngay_giai_ngan'),
+        (r'(?:trả nợ|đáo hạn)[^.,;?\n]{0,15}?(?:ngày\s*)?(\d{1,2})\s*[/\-]\s*(\d{1,2})\s*[/\-]\s*(\d{4})', 'ngay_tra_no'),
+    ):
+        md = re.search(pat, q)
+        if md:
+            try:
+                ov[key] = date(int(md.group(3)), int(md.group(2)), int(md.group(1))).isoformat()
+            except ValueError:
+                pass
 
     # 10. Điều chỉnh khẩu vị rủi ro Δ ∈ [-12, +12]
     m_delta = re.search(r'(?:delta|δ|Δ)\s*(?:=|là|la|bằng|bang|về|ve)?\s*([+-]?\d{1,2})\b', question, re.I)
@@ -617,6 +770,21 @@ def format_whatif_deterministic(sim_out: dict[str, Any]) -> dict[str, Any]:
     if top_sim:
         goc = {p['ma_san_pham']: p for p in ss['top_3_goc']}.get(top_sim[0]['ma_san_pham'])
         t = top_sim[0]
+        sim_detail = (ss.get('chi_tiet_tai_tro') or {}).get('gia_dinh')
+        if sim_detail:
+            lines.append(
+                f"- **Chi tiết tài trợ ({sim_detail['ma_san_pham']}):** Gốc **{_vnd(sim_detail['so_tien_vay_vnd'])}**, "
+                f"lãi {_vnd(sim_detail['tien_lai_vnd'])}, phí {_vnd(sim_detail['phi_khoan_vay_vnd'])} → "
+                f"tổng trả **{_vnd(sim_detail['tong_phai_tra_vnd'])}** "
+                f"(giải ngân {sim_detail['ngay_giai_ngan']}, đáo hạn {sim_detail['ngay_dao_han']}, {sim_detail['so_ngay_su_dung_von']} ngày)."
+            )
+            if sim_detail['so_du_thap_nhat_sau_vay_vnd'] is not None:
+                buf_ok = 'giữ được mức an toàn' if sim_detail['giu_duoc_muc_an_toan'] else 'KHÔNG giữ được mức an toàn'
+                repay_ok = 'đủ khả năng trả nợ đúng hạn' if sim_detail['tra_no_dung_han'] else 'có rủi ro chưa trả đủ nợ đúng hạn'
+                lines.append(
+                    f"- **Dòng tiền sau vay:** số dư thấp nhất **{_vnd(sim_detail['so_du_thap_nhat_sau_vay_vnd'])}** "
+                    f"({buf_ok}, {repay_ok})."
+                )
         if goc and any(k in ' '.join(ss['thay_doi_ap_dung']) for k in ('Lãi suất vay', 'Khách trả chậm')):
             parts = [f"chi phí vay ước tính {_vnd(goc['chi_phi_uoc_tinh_vnd'])} → **{_vnd(t['chi_phi_uoc_tinh_vnd'])}**"]
             if t.get('stress_delay_min_vnd') not in (None, ''):
@@ -629,6 +797,9 @@ def format_whatif_deterministic(sim_out: dict[str, Any]) -> dict[str, Any]:
             lines.append(f"- **Gói #{t['hang']} {t['ma_san_pham']}:** " + '; '.join(parts) + '.')
             if t.get('delayed_beyond'):
                 lines.append('- **Lưu ý:** có khoản thu bị đẩy ra ngoài khung 26 tuần, số dư thấp nhất chưa phản ánh phần này.')
+
+    for exp in ss.get('giai_thich_tac_dong') or []:
+        lines.append(f'- **Nhận định tác động:** {exp}')
 
     if ss['goi_moi_dat_dieu_kien']:
         lines.append('- **Gói mới đạt điều kiện (trước đó bị loại):** ' + ', '.join(ss['goi_moi_dat_dieu_kien']) + '.')

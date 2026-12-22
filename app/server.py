@@ -961,7 +961,11 @@ def _now_hhmm() -> str:
     return time.strftime('%H:%M %d/%m/%Y')
 
 
-_CHAT_PENDING = {'', 'xac_nhan', 'so_tien', 'ngay', 'uu_tien', 'the_chap'}
+_CHAT_PENDING = {
+    '', 'xac_nhan', 'so_tien', 'ngay', 'uu_tien', 'the_chap',
+    'xac_minh_co_cau', 'nguyen_nhan_chenh_lech', 'xac_minh_doi_tac',
+    'bo_sung_tsbd_nguon_von', 'bo_sung_chung_tu', 'xac_nhan_thoi_diem', 'mo_phong_rui_ro',
+}
 
 
 def _chat_snapshot(sme_id: str) -> dict[str, Any] | None:
@@ -981,7 +985,7 @@ def api_sme_chat_state(sess: dict[str, Any] = Depends(require_auth)) -> dict[str
 
     sme_id, db_p = sess['sme_id'], get_db_path()
     messages = list_sme_chat_messages(sme_id, db_path=db_p)
-    opening = sme_chatbot.start(_chat_snapshot(sme_id))
+    opening = sme_chatbot.start(_chat_snapshot(sme_id), sme_id=sme_id, db_path=db_p)
     has_user_msg = any(m['role'] == 'user' for m in messages)
     return {
         'opening': opening['tra_loi'],
