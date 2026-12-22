@@ -8,9 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from engine import DEFAULT_DB_PATH, ROOT
-from evaluate import run as evaluate_sme
-from verify import verify_case
+from core.engine import DEFAULT_DB_PATH, ROOT
+from core.evaluate import run as evaluate_sme
+from core.verify import verify_case
 
 
 def run_unit_tests() -> int:

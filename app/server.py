@@ -17,12 +17,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from analyze_case import analyze_sme
-from baseline_evaluate import evaluate as baseline_eval
-from cic_lookup import lookup_cic
-from engine import eligibility, forecast
-from evaluate import audit_profile_completeness
-from review import apply_rm_edits, build_review_snapshot, summarize_position_and_triggers
-from risk_appetite import classify_preference, compute_weights, is_urgent_case
+from core.baseline_evaluate import evaluate as baseline_eval
+from core.cic_lookup import lookup_cic
+from core.engine import eligibility, forecast
+from core.evaluate import audit_profile_completeness
+from scenarios.review import apply_rm_edits, build_review_snapshot, summarize_position_and_triggers
+from core.risk_appetite import classify_preference, compute_weights, is_urgent_case
 from storage.db import (
     DEFAULT_DB_PATH,
     DEMO_DEFAULT_PASSWORD,
@@ -66,7 +66,7 @@ from storage.db import (
     verify_rm_session,
     verify_session,
 )
-from verify import build_cross_audit, verify_case
+from core.verify import build_cross_audit, verify_case
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / 'static'
@@ -92,7 +92,7 @@ def get_db_path() -> Path:
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
     ensure_ready_db(db_path=get_db_path())
-    import semantic_router
+    import chat.semantic_router as semantic_router
 
     if semantic_router.enabled():  # nạp mô hình ở luồng nền để câu hỏi đầu tiên không phải chờ
         threading.Thread(target=semantic_router.warmup, name='semantic-warmup', daemon=True).start()
@@ -867,6 +867,15 @@ def api_analyze_me(
             )
     else:
         review = get_latest_review(sid, db_path=db_p)
+    import scenarios.workflow_orchestrator as workflow_orchestrator
+
+    wf = workflow_orchestrator.evaluate_workflow(
+        sid,
+        db_path=db_p,
+        snapshot=snapshot,
+        delta_risk=options.delta_risk,
+        persist_event=True,
+    )
     cashflow = result.get('cashflow_forecast') or {}
     return {
         'analysis_mode': result['analysis_mode'],
@@ -879,7 +888,16 @@ def api_analyze_me(
         'cross_audit': snapshot.get('cross_audit') if snapshot else None,
         'review': _sme_review_view(review),
         'events': list_session_events(sid, db_path=db_p),
+        'workflow': wf,
     }
+
+
+@app.get('/api/me/workflow')
+def api_me_workflow(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """Trạng thái điều phối 14 bước cho doanh nghiệp đang đăng nhập."""
+    import scenarios.workflow_orchestrator as workflow_orchestrator
+
+    return workflow_orchestrator.evaluate_workflow(sess['sme_id'], db_path=get_db_path())
 
 
 @app.get('/api/me/review')
@@ -940,7 +958,7 @@ def api_advise(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
         raise HTTPException(status_code=429, detail='Vui lòng chờ vài giây trước khi nhờ AI phân tích lại.')
     _last_advise_at[sme_id] = now
     try:
-        from advisor import MissingApiKey, advise
+        from chat.advisor import MissingApiKey, advise
 
         return advise(sme_id, db_path=get_db_path(), auto_seed=False, data=snapshot)
     except ValueError as exc:
@@ -970,7 +988,7 @@ _CHAT_PENDING = {
 
 def _chat_snapshot(sme_id: str) -> dict[str, Any] | None:
     """Số liệu tính lại từ hồ sơ hiện tại, không dùng bản chụp đã gửi RM (bản đó đứng yên sau khi gửi)."""
-    import sme_chatbot
+    import chat.sme_chatbot as sme_chatbot
 
     return sme_chatbot.fresh_snapshot(sme_id, db_path=get_db_path())
 
@@ -981,7 +999,7 @@ def api_sme_chat_state(sess: dict[str, Any] = Depends(require_auth)) -> dict[str
 
     Lời mở đầu được tính lại ở mỗi lần gọi từ hồ sơ hiện tại và không lưu vào lịch sử, để không giữ số cũ.
     """
-    import sme_chatbot
+    import chat.sme_chatbot as sme_chatbot
 
     sme_id, db_p = sess['sme_id'], get_db_path()
     messages = list_sme_chat_messages(sme_id, db_path=db_p)
@@ -999,7 +1017,7 @@ def api_sme_chat_state(sess: dict[str, Any] = Depends(require_auth)) -> dict[str
 @app.post('/api/me/chat')
 def api_sme_chat(req: SmeChatRequest, sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
     """Chatbot SME: tính số liệu bằng engine và lưu quan điểm về khoản vay sắp tới."""
-    import sme_chatbot
+    import chat.sme_chatbot as sme_chatbot
 
     if req.pending not in _CHAT_PENDING:
         raise HTTPException(status_code=400, detail='Trạng thái hội thoại không hợp lệ.')
@@ -1127,14 +1145,30 @@ def api_rm_decide(
             updated_snapshot=updated_snapshot,
         )
         decided['events'] = list_session_events(sme_id, db_path=db_p)
+        import scenarios.workflow_orchestrator as workflow_orchestrator
+
+        decided['workflow'] = workflow_orchestrator.evaluate_workflow(
+            sme_id,
+            db_path=db_p,
+            snapshot=updated_snapshot or snap,
+            persist_event=True,
+        )
         return decided
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get('/api/rm/cases/{sme_id}/workflow')
+def api_rm_workflow(sme_id: str, rm: dict[str, Any] = Depends(require_rm)) -> dict[str, Any]:
+    """Trạng thái điều phối 14 bước và bản tóm tắt rủi ro/làm rõ dành cho RM."""
+    import scenarios.workflow_orchestrator as workflow_orchestrator
+
+    return workflow_orchestrator.evaluate_workflow(sme_id, db_path=get_db_path())
+
+
 @app.get('/api/rm/chat/suggestions')
 def api_rm_chat_suggestions(rm: dict[str, Any] = Depends(require_rm)) -> dict[str, Any]:
-    import rm_faq
+    import chat.rm_faq as rm_faq
 
     return {'items': rm_faq.suggestions()}
 
@@ -1148,7 +1182,7 @@ def api_rm_whatif(
     """Tính thử giả định (what-if) bằng engine tất định trên bản sao bộ nhớ, không ghi đè DB."""
     review = _latest_review_or_404(sme_id)
     try:
-        import whatif
+        import scenarios.whatif as whatif
 
         return whatif.simulate_whatif(
             sme_id,
@@ -1169,7 +1203,7 @@ def api_rm_chat(
     """Chatbot nghiệp vụ cho RM, hỗ trợ diễn giải bản chụp và tính thử giả định bằng engine tất định."""
     review = _latest_review_or_404(sme_id)
     try:
-        import rm_chatbot
+        import chat.rm_chatbot as rm_chatbot
 
         return rm_chatbot.answer(
             req.message,

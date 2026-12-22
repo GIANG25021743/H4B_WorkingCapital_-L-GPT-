@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from evaluate import audit_profile_completeness, evaluate_bundle, run as _evaluate_run
+from core.evaluate import audit_profile_completeness, evaluate_bundle, run as _evaluate_run
 from storage.db import DEFAULT_DATA_DIR, DEFAULT_DB_PATH, ensure_ready_db
 
 
