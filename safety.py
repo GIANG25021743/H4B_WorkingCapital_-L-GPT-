@@ -3,6 +3,8 @@ import argparse, json, sys
 from engine import *
 from decimal import ROUND_HALF_UP
 from baseline_evaluate import evaluate as baseline
+from money import exceeds_multiple
+from stress import StressInput, run_matrix
 
 DOCS={
  'han_muc_hien_huu':'Xác nhận hạn mức khả dụng|Điều khoản và lịch trả nợ',
@@ -29,11 +31,13 @@ def customer_avg_delays(ar):
         by_cust[cid].append(max(0,(day(paid)-day(due)).days))
     return {cid:money(Decimal(sum(vals))/Decimal(len(vals))) for cid,vals in by_cust.items() if vals}
 
-def simulate(w,disb,repay,amount,cost,shock=False,receipts=(),delay_days=0):
+def simulate(w,disb,repay,amount,cost,shock=False,receipts=(),delay_days=0,inflow_mult=None,outflow_mult=None):
     """Week-end balances; fee+interest at maturity, bullet principal. No receipt added to baseline.
     Delay stress moves only receipts that can be mapped to available weekly inflow.
     delay_days may be an int or a mapping {receipt_id: delay_days}.
+    inflow_mult/outflow_mult (Decimal) nhân thu/chi mỗi tuần; shock=True tương đương (0,95; 1,05).
     """
+    if shock and inflow_mult is None and outflow_mult is None: inflow_mult,outflow_mult=Decimal('.95'),Decimal('1.05')
     if not w or len(w)!=26 or [n(x,'tuan') for x in w]!=list(range(1,27)): raise ValueError('Invalid simulation weeks')
     if amount<0 or cost<0 or repay<disb: raise ValueError('Invalid financing schedule')
     start=day(w[0]['ngay_bat_dau']); end=day(w[-1]['ngay_ket_thuc'])
@@ -49,7 +53,8 @@ def simulate(w,disb,repay,amount,cost,shock=False,receipts=(),delay_days=0):
         if any(n(r,'thu_ky_vong_vnd')+shifts[i]<0 for i,r in enumerate(w)): raise ValueError('Receipt cannot be mapped to forecast')
     for i,r in enumerate(w):
         a=day(r['ngay_bat_dau']); z=day(r['ngay_ket_thuc']); inflow=n(r,'thu_ky_vong_vnd')+shifts[i]; outflow=n(r,'chi_ky_vong_vnd')
-        if shock: inflow=money(Decimal(inflow)*Decimal('.95')); outflow=money(Decimal(outflow)*Decimal('1.05'))
+        if inflow_mult is not None: inflow=money(Decimal(inflow)*Decimal(inflow_mult))
+        if outflow_mult is not None: outflow=money(Decimal(outflow)*Decimal(outflow_mult))
         draw=amount if a<=disb<=z else 0; principal=amount if a<=repay<=z else 0; fee=cost if principal else 0
         b+=inflow-outflow+draw-principal-fee
         out.append(dict(tuan=i+1,inflow_vnd=inflow,outflow_vnd=outflow,disbursement_vnd=draw,principal_vnd=principal,interest_and_fee_vnd=fee,balance_vnd=b))
@@ -112,10 +117,11 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
     e=baseline(c,p,s,w,ar,orders,delta_risk=delta_risk); amount=e['so_tien_tai_tro_vnd']; cost=e['chi_phi_uoc_tinh_vnd']; buf=s['muc_an_toan_btc_vnd']; disb=day(e['ngay_giai_ngan_gia_dinh']); rep=e['ngay_tra_no_tham_chieu']; flags=[]; sim=[]; stress=[]; delay=[]; receipts=[]; total=amount+cost
     if not e['dat_danh_gia_so_bo']: flags.append('BASELINE_REJECTED')
     if not e['kip_tien_do'] or disb>day(e['ngay_chi_dung_de_tinh']): flags.append('LATE_DISBURSEMENT_OR_BRIDGE_UNVERIFIED')
-    if e['so_ngay_su_dung_von']>1.5*e['ky_han_toi_da_ngay']: flags.append('TENOR_EXCEEDED')
+    if exceeds_multiple(e['so_ngay_su_dung_von'],e['ky_han_toi_da_ngay'],3,2): flags.append('TENOR_EXCEEDED')
     if amount<s['nhu_cau_von_btc_vnd']: flags.append('FUNDING_GAP_UNVERIFIED')
     if s['thieu_hut_co_cau']: flags.append('STRUCTURAL_DEFICIT')
     receipt_delays={}
+    stress_matrix=None
     delay_status='INSUFFICIENT_DATA'
     delay_note='Không đủ dữ liệu nguồn thu hoặc lịch sử trả chậm của khách hàng để mô phỏng thu chậm.'
     if rep:
@@ -149,6 +155,7 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
                     delay=[]
                     delay_status='INSUFFICIENT_DATA'
                     delay_note='Không đủ dữ liệu lịch sử trả chậm thực tế của khách hàng để mô phỏng thu chậm.'
+            stress_matrix=run_matrix(StressInput(weekly=w,disbursement=disb,repayment=repay,amount=amount,base_cost=cost,annual_rate=e['lai_suat_nam'],fee_pct=e['phi_pct'],days_use=e['so_ngay_su_dung_von'],buffer=buf,receipts=receipts,historical_delays=receipt_delays if delay_status=='SIMULATED' else None))
             if min(x['balance_vnd'] for x in sim)<0: flags.append('POST_FINANCING_NEGATIVE')
             if min(x['balance_vnd'] for x in sim)<buf: flags.append('POST_FINANCING_BELOW_BUFFER')
         else: flags.append('SCHEDULE_OUTSIDE_HORIZON')
@@ -181,8 +188,10 @@ def evaluate_safe(c,p,s=None,w=None,ar=None,orders=None,docs=None,db_path=DEFAUL
         if matched_ord:
             gross_ord=max(0,n(matched_ord,'gia_tri_hop_dong_vnd')-n(matched_ord,'chi_phi_thuc_hien_vnd'))
             order_net_benefit=gross_ord-cost
-    tenor_note='Thời gian sử dụng vốn vượt kỳ hạn tối đa theo catalog (trong ngưỡng ≤ 1,5 lần); RM cần xác minh khả năng gia hạn hoặc quay vòng khoản vay.' if e['ky_han_toi_da_ngay']<e['so_ngay_su_dung_von']<=1.5*e['ky_han_toi_da_ngay'] else ''
+    tenor_note='Thời gian sử dụng vốn vượt kỳ hạn tối đa theo catalog (trong ngưỡng ≤ 1,5 lần); RM cần xác minh khả năng gia hạn hoặc quay vòng khoản vay.' if e['ky_han_toi_da_ngay']<e['so_ngay_su_dung_von'] and not exceeds_multiple(e['so_ngay_su_dung_von'],e['ky_han_toi_da_ngay'],3,2) else ''
     e.update(baseline_pass=e['dat_danh_gia_so_bo'],dat_danh_gia_so_bo=int(not flags),safety_status=status,safety_blockers='|'.join(flags),repayment_sources='|'.join(f'{id}@{d}:{v}' for id,d,v in receipts),repayment_sources_detail=sources_detail,repayment_source_total_vnd=sum(v for _,_,v in receipts),repayment_total_vnd=total,post_min_balance_vnd=min((x['balance_vnd'] for x in sim),default=''),post_negative_weeks=sum(x['balance_vnd']<0 for x in sim) if sim else '',post_below_buffer_weeks=sum(x['balance_vnd']<buf for x in sim) if sim else '',repayment_week_balance_vnd=repayment_balance,stress_5pct_min_vnd=min((x['balance_vnd'] for x in stress),default=''),stress_delay14_min_vnd=delay_min,stress_delay_min_vnd=delay_min,delay_avg_days=delay_avg_str,delay_simulation_status=delay_status,delay_simulation_note=delay_note,delayed_beyond=delayed_beyond,order_net_benefit_vnd=order_net_benefit,stress_risk=int(any(x['balance_vnd']<0 for x in stress+delay)),tenor_extension_note=tenor_note,common_docs_missing=missing,product_docs_to_verify=DOCS[p['nguon_tai_san']],document_status='CONDITIONAL_DOCUMENTS_REQUIRED',loan_approved=0)
+    e['stress_matrix']=stress_matrix
+    e['stress_max_risk_level']=stress_matrix['max_risk_level'] if stress_matrix else 'N/A'
     if e['stress_risk'] and not flags: e['safety_status']='CONDITIONAL_STRESS_MITIGATION_AND_RM_REVIEW'
     if p['nguon_tai_san']=='nong_san' and receipts:
         e['loai_nguon_tra_no']='vu_mua_uoc_tinh_tu_dong_tien'

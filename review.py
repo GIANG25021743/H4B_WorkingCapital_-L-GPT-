@@ -9,6 +9,7 @@ from typing import Any
 
 from analyze_case import analyze_sme
 from evaluate import evaluate_bundle
+from money import loan_cost, parse_vnd, ratio
 from ranking import build_ranking_from_result, check_ranking
 from storage.db import DEFAULT_DB_PATH, PURPOSE_LABELS, get_purpose, load_sme_bundle
 from verify import build_cross_audit
@@ -323,7 +324,7 @@ def apply_rm_edits(
 
     target_offer = next((o for o in offers if o['ma_san_pham'] == new_code), None) if new_code else None
     if target_offer and edit.get('amount') not in (None, ''):
-        new_amt = int(round(float(edit['amount'])))
+        new_amt = parse_vnd(edit['amount'], 'Số tiền đề xuất')  # Decimal, từ chối NaN/Infinity/số âm
         max_amt = int(target_offer['so_tien_tai_tro_vnd'])
         if new_amt != max_amt:
             if not (0 < new_amt <= max_amt):

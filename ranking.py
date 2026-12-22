@@ -13,6 +13,7 @@ from typing import Any
 
 from analyze_case import analyze_sme
 from baseline_evaluate import GROUP
+from money import exceeds_multiple
 from risk_appetite import compute_weights
 from storage.db import DEFAULT_DB_PATH
 
@@ -46,6 +47,19 @@ def _tier(coverage: float) -> str:
     return 'C_phu_duoi_45'
 
 
+def tier_exact(e: dict[str, Any]) -> str:
+    """Nhóm phủ vốn tính bằng số nguyên trên số tiền thật, không qua tỷ lệ đã làm tròn (0,699999 không thành 0,70)."""
+    need = e.get('nhu_cau_vnd')
+    if not need:
+        return _tier(e['ty_le_dap_ung'])
+    amount = e['so_tien_tai_tro_vnd']
+    if amount * 100 >= 70 * need:
+        return 'A_phu_tu_70'
+    if amount * 100 >= 45 * need:
+        return 'B_phu_45_den_70'
+    return 'C_phu_duoi_45'
+
+
 def recompute_score(e: dict[str, Any], delta_risk: int = 0) -> list[float]:
     """Điểm theo công thức trong tài liệu, cho cả 2 chế độ (bình thường / khẩn cấp) tại mức delta_risk."""
     amount = e['so_tien_tai_tro_vnd']
@@ -53,7 +67,7 @@ def recompute_score(e: dict[str, Any], delta_risk: int = 0) -> list[float]:
     cost_score = max(0, min(1, (0.10 - e['chi_phi_uoc_tinh_vnd'] / amount) / 0.10)) if amount else 0
     tenor_score = min(1, maxdays / days)
     parts = (e['ty_le_dap_ung'], cost_score, 1 if e['kip_tien_do'] else 0.15, tenor_score)
-    penalty = 25 if days > 1.25 * maxdays else 0
+    penalty = 25 if exceeds_multiple(days, maxdays, 5, 4) else 0
     weight_sets = (
         compute_weights(False, delta_risk)['weights_tuple'],
         compute_weights(True, delta_risk)['weights_tuple'],
@@ -117,12 +131,12 @@ def build_ranking_from_result(r: dict[str, Any]) -> dict[str, Any]:
     options = r['financing_evaluations']  # đã sắp: -diem, chi phí, ngày giải ngân, mã sản phẩm
 
     ok = [(i, e) for i, e in enumerate(options) if e['baseline_pass']]
-    ok.sort(key=lambda t: (TIER_ORDER[_tier(t[1]['ty_le_dap_ung'])], t[0]))
+    ok.sort(key=lambda t: (TIER_ORDER[tier_exact(t[1])], t[0]))
     need_vnd = summary['nhu_cau_von_btc_vnd']
     ranking = [
         {
             'hang': k + 1,
-            'nhom_phu': _tier(e['ty_le_dap_ung']),
+            'nhom_phu': tier_exact(e),
             'thieu_von_vnd': max(0, need_vnd - e['so_tien_tai_tro_vnd']),
             **{c: e[c] for c in ROW_KEYS},
         }
@@ -232,7 +246,7 @@ def check_ranking(data: dict[str, Any]) -> list[str]:
             errs.append(f"{x['ma_san_pham']}: điểm {x['diem']} lệch công thức {recompute_score(x, delta_risk=delta_risk)}")
         if x['so_tien_tai_tro_vnd'] < 50_000_000:
             errs.append(f"{x['ma_san_pham']}: số tiền dưới 50 triệu vẫn được xếp hạng")
-        if x['so_ngay_su_dung_von'] > 1.5 * x['ky_han_toi_da_ngay']:
+        if exceeds_multiple(x['so_ngay_su_dung_von'], x['ky_han_toi_da_ngay'], 3, 2):
             errs.append(f"{x['ma_san_pham']}: vượt 1,5 lần kỳ hạn vẫn được xếp hạng")
     for tier in TIER_ORDER:
         grp = [x for x in rk if x['nhom_phu'] == tier]

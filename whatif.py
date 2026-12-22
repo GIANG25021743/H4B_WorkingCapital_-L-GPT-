@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from evaluate import evaluate_bundle
+from money import apply_pct, to_decimal, vnd
 from ranking import build_ranking_from_result, check_ranking
 from review import CREDIT_KEYS, TOP_N
 from storage.db import DEFAULT_DB_PATH, load_sme_bundle
@@ -189,7 +190,7 @@ def apply_overrides(bundle: dict[str, Any], overrides: dict[str, Any]) -> tuple[
             for idx, r in enumerate(weekly_eng):
                 wk = int(r['tuan'])
                 if wk in target_weeks:
-                    new_v = max(0, int(round(int(r['thu_ky_vong_vnd']) * (1.0 + pct))))
+                    new_v = apply_pct(r['thu_ky_vong_vnd'], to_decimal(thu_pct) / 100 if abs(to_decimal(thu_pct)) > 1 else to_decimal(thu_pct))
                     r['thu_ky_vong_vnd'] = str(new_v)
                     if idx < len(weekly_tbl):
                         weekly_tbl[idx]['thu_ky_vong_vnd'] = new_v
@@ -203,7 +204,7 @@ def apply_overrides(bundle: dict[str, Any], overrides: dict[str, Any]) -> tuple[
             for idx, r in enumerate(weekly_eng):
                 wk = int(r['tuan'])
                 if wk in target_weeks:
-                    new_v = max(0, int(round(int(r['chi_ky_vong_vnd']) * (1.0 + pct))))
+                    new_v = apply_pct(r['chi_ky_vong_vnd'], to_decimal(chi_pct) / 100 if abs(to_decimal(chi_pct)) > 1 else to_decimal(chi_pct))
                     r['chi_ky_vong_vnd'] = str(new_v)
                     if idx < len(weekly_tbl):
                         weekly_tbl[idx]['chi_ky_vong_vnd'] = new_v
@@ -403,13 +404,13 @@ def _parse_vnd(text: str) -> int | None:
     s = text.lower().strip()
     m = re.search(r'(\d+(?:[.,]\d+)?)\s*(tỷ|ty|tỉ|triệu|trieu|tr|nghìn|nghin|ngàn|k)\b', s)
     if m:
-        num = float(m.group(1).replace(',', '.'))
+        num = to_decimal(m.group(1).replace(',', '.'))  # Decimal: 1,1 tỷ = đúng 1.100.000.000
         unit = m.group(2)
         if unit in ('tỷ', 'ty', 'tỉ'):
-            return int(round(num * 1_000_000_000))
+            return vnd(num * 1_000_000_000)
         if unit in ('triệu', 'trieu', 'tr'):
-            return int(round(num * 1_000_000))
-        return int(round(num * 1_000))
+            return vnd(num * 1_000_000)
+        return vnd(num * 1_000)
     m2 = re.search(r'(\d{1,3}(?:[.,]\d{3})+|\d{7,})', s)
     if m2:
         return int(re.sub(r'[.,]', '', m2.group(1)))

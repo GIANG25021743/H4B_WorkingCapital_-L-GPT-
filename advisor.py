@@ -11,14 +11,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
-from google import genai
-from google.genai import types
-
+import number_guard
 from ranking import build_ranking, check_ranking
 from storage.db import DEFAULT_DB_PATH
 
-load_dotenv()
+try:  # python-dotenv là tùy chọn: thiếu thì đọc biến môi trường như bình thường
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 SKILL_DIR = Path(__file__).resolve().parent / 'analysis_skill'
 
@@ -72,7 +73,9 @@ QUY TẮC BẮT BUỘC
     KHÔNG chép mã kỹ thuật (như NAMED_SOURCE_INSUFFICIENT, POST_FINANCING_NEGATIVE, R08, DRAFT_RM_REVIEW_REQUIRED, loan_approved)
     vào kết quả; thay bằng lời diễn đạt. Chỉ giữ nguyên mã gói vay (ví dụ P-MB-WC) và các trường định dạng JSON.
     Tuân thủ RÀO CHẮN BẮT BUỘC bên dưới. Không dùng các cụm khẳng định chắc chắn như "đã được duyệt" hay "chắc chắn được giải ngân".
-11. Phần "bao_cao" gồm 5 mục ngắn gọn, mỗi mục dựa trên dữ liệu: chất lượng hồ sơ (profile_audit), dòng tiền và nhu cầu vốn (cashflow),
+11. Quy tắc an toàn nghiệp vụ (áp dụng cho mọi nội dung bạn viết):
+   """ + number_guard.CHAT_POLICY + """
+12. Phần "bao_cao" gồm 5 mục ngắn gọn, mỗi mục dựa trên dữ liệu: chất lượng hồ sơ (profile_audit), dòng tiền và nhu cầu vốn (cashflow),
     sàng lọc sản phẩm R01–R10 (rejected_eligibility), phương án tài trợ và rủi ro (ranking), checklist và hành động tiếp theo
     (ho_so_chung_con_thieu, phuong_an_phi_tin_dung, product_docs_to_verify).
 
@@ -169,6 +172,11 @@ def _call_model(prompt: str) -> dict[str, Any]:
     key = os.getenv('GEMINI_API_KEY')
     if not key:
         raise MissingApiKey('Chưa cấu hình GEMINI_API_KEY trên máy chủ (file .env).')
+    try:  # nạp muộn: Core Engine và chatbot soạn sẵn vẫn chạy khi chưa cài google-genai
+        from google import genai
+        from google.genai import types
+    except ImportError as exc:
+        raise MissingApiKey('Chưa cài thư viện google-genai nên AI đang tắt.') from exc
     client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=30_000))  # mili giây
     resp = client.models.generate_content(
         model=os.getenv('GEMINI_MODEL', 'gemini-3.5-flash'),

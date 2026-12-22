@@ -72,6 +72,7 @@ QUY TẮC BẮT BUỘC
 5. Nếu dữ liệu không có thông tin được hỏi, nói rõ là chưa có, không suy đoán.
 6. Câu hỏi ngoài phạm vi vốn lưu động và hồ sơ đang mở: nói rõ ngoài phạm vi, không trả lời.
 7. Không dùng cụm khẳng định chắc chắn như "đã được duyệt" hay "chắc chắn được giải ngân".
+8. """ + number_guard.CHAT_POLICY + """
 ĐỊNH DẠNG: chỉ trả JSON {"tra_loi": str, "can_xac_minh": [str]}. Dùng "- " cho gạch đầu dòng và **chữ đậm** cho ý chính.
 """
 
@@ -218,7 +219,7 @@ def _guard_output(
 
 def _llm_answer(question: str, history: list[dict[str, Any]] | None, snapshot: dict[str, Any], names: list[str], mods: dict[str, dict[str, Any]]) -> dict[str, Any]:
     guardrails, reference = load_skill()
-    keys = {k for n in names for k in mods[n]['data_keys']}
+    keys = {k for n in names for k in mods[n]['data_keys']} | {'ket_luan_an_toan'}  # mọi câu trả lời phải biết trạng thái an toàn của hệ thống
     data = _strip_identifiers({k: snapshot[k] for k in keys if k in snapshot})
     skills = '\n\n'.join(f"### {n}\n{mods[n]['body']}" for n in names)
     ref = ('\n\nTÀI LIỆU THAM CHIẾU (mã R01-R10 và cờ chặn):\n' + reference) if 'rm-eligibility' in names else ''
