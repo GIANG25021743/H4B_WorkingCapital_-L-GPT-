@@ -10,7 +10,8 @@ os.environ.setdefault('SEMANTIC_ROUTER', 'off')
 
 
 def install_ci_dataset_skip_guard() -> None:
-    """Skip DB-seeding tests cleanly on CI when external raw data/*.csv files are absent."""
+    """Skip DB-seeding / CSV-reading tests cleanly on CI when external raw data/*.csv files are absent."""
+    import core.engine as engine
     import storage.db as db
 
     if getattr(db, '_ci_skip_guard_installed', False):
@@ -19,6 +20,7 @@ def install_ci_dataset_skip_guard() -> None:
 
     orig_ensure = db.ensure_ready_db
     orig_seed = db.seed_from_csv
+    orig_read = engine.read
 
     def _has_csvs(data_dir: Path | str | None) -> bool:
         d = Path(data_dir) if data_dir is not None else db.DEFAULT_DATA_DIR
@@ -37,8 +39,15 @@ def install_ci_dataset_skip_guard() -> None:
             raise unittest.SkipTest('Skipped in CI: external raw dataset data/*.csv is excluded from repository.')
         return orig_seed(*args, **kwargs)
 
+    def _guarded_read(path, *args, **kwargs):
+        p = Path(path)
+        if not p.exists() and p.parent.name == 'data':
+            raise unittest.SkipTest('Skipped in CI: external raw dataset data/*.csv is excluded from repository.')
+        return orig_read(path, *args, **kwargs)
+
     db.ensure_ready_db = _guarded_ensure  # type: ignore[assignment]
     db.seed_from_csv = _guarded_seed  # type: ignore[assignment]
+    engine.read = _guarded_read  # type: ignore[assignment]
 
 
 install_ci_dataset_skip_guard()
