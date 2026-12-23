@@ -333,7 +333,7 @@
               <input id="login-pw" type="password" value="demo123" required>
             </div>
           </div>
-          <small>Chọn nhanh một trong 8 hồ sơ mẫu ở khung bên phải (mật khẩu mặc định: <code>demo123</code>).</small>
+          <small>Chọn nhanh một trong 9 hồ sơ mẫu ở khung bên phải (mật khẩu mặc định: <code>demo123</code>).</small>
           <label for="purpose">Mục đích sử dụng vốn</label>
           <select id="purpose">${optionList(purposes, state.purpose || curDemo.default_purpose)}</select>
           <div class="consent">

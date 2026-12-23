@@ -71,7 +71,7 @@ from core.verify import build_cross_audit, verify_case
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / 'static'
 
-# Thông tin mô tả 8 tình huống mẫu trên màn hình mở hồ sơ (khớp Dòng vốn AI H4B)
+# Thông tin mô tả các tình huống mẫu trên màn hình mở hồ sơ (khớp Dòng vốn AI H4B)
 SAMPLE_CASE_META: dict[str, dict[str, str]] = {
     'SME0009': {'label': 'Nhập hàng theo đơn', 'scope_tag': 'Thị trường', 'purpose': 'inventory', 'req': 'Đề bài · TH1'},
     'SME1091': {'label': 'Chờ thu công nợ', 'scope_tag': 'VPBank', 'purpose': 'ar', 'req': 'Đề bài · TH2'},
@@ -81,6 +81,7 @@ SAMPLE_CASE_META: dict[str, dict[str, str]] = {
     'SME0131': {'label': 'Không cần vốn', 'scope_tag': 'Hồ sơ mẫu', 'purpose': 'other', 'req': ''},
     'SME0193': {'label': 'Nợ quá hạn', 'scope_tag': 'Hồ sơ mẫu', 'purpose': 'supplier', 'req': ''},
     'SME1301': {'label': 'Hộ kinh doanh', 'scope_tag': 'Hồ sơ mẫu', 'purpose': 'inventory', 'req': ''},
+    'SME0663': {'label': 'Hồ sơ demo SME0663', 'scope_tag': 'Demo', 'purpose': 'inventory', 'req': 'Demo'},
 }
 
 

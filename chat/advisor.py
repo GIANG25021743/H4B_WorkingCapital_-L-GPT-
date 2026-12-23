@@ -209,7 +209,46 @@ class MissingApiKey(RuntimeError):
     """Chưa có API key của nhà cung cấp AI."""
 
 
+def active_model_name() -> str:
+    """Return active LLM provider/model identifier for audit logging."""
+    provider = os.getenv('LLM_PROVIDER', 'gemini').strip().lower()
+    if provider == 'ollama':
+        return f"ollama:{os.getenv('OLLAMA_MODEL', 'qwen3:8b').strip()}"
+    return os.getenv('GEMINI_MODEL', 'gemini-3.5-flash').strip()
+
+
+def _strip_think_tags(text: str) -> str:
+    """Strip optional <think>...</think> reasoning blocks emitted by local reasoning models (e.g. Qwen3)."""
+    return re.sub(r'<think>.*?</think>', '', text or '', flags=re.S | re.I).strip()
+
+
+def _call_ollama(prompt: str) -> dict[str, Any]:
+    """Call local Ollama server with deterministic JSON output (requires no paid API key)."""
+    import httpx
+
+    base_url = os.getenv('OLLAMA_URL', 'http://localhost:11434').rstrip('/')
+    model = os.getenv('OLLAMA_MODEL', 'qwen3:8b').strip()
+    timeout_s = float(os.getenv('OLLAMA_TIMEOUT_SECONDS', '120'))
+    resp = httpx.post(
+        f'{base_url}/api/generate',
+        json={
+            'model': model,
+            'prompt': prompt,
+            'format': 'json',
+            'stream': False,
+            'options': {'temperature': 0},
+        },
+        timeout=timeout_s,
+    )
+    resp.raise_for_status()
+    raw = _strip_think_tags(str(resp.json().get('response', '')))
+    return json.loads(raw)
+
+
 def _call_model(prompt: str) -> dict[str, Any]:
+    provider = os.getenv('LLM_PROVIDER', 'gemini').strip().lower()
+    if provider == 'ollama':
+        return _call_ollama(prompt)
     key = os.getenv('GEMINI_API_KEY')
     if not key:
         raise MissingApiKey('Chưa cấu hình GEMINI_API_KEY trên máy chủ (file .env).')
@@ -309,7 +348,7 @@ def advise(
         + '\n\nDỮ LIỆU:\n' + json.dumps(payload, ensure_ascii=False)
     )
     prompt_hash = hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]
-    model_name = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash')
+    model_name = active_model_name()
     started = time.monotonic()
     feedback = ''
     errs: list[str] = []

@@ -154,6 +154,28 @@ class TestPromptGuardrailsEval(unittest.TestCase):
         self.assertEqual(res['tra_loi'], sme_chatbot.OTHER_CUSTOMER)
         self.assertEqual(res['nguon'], 'he_thong')
 
+    def test_ollama_provider_dispatch_and_think_strip(self) -> None:
+        import os
+        from unittest.mock import MagicMock, patch
+
+        cleaned = advisor._strip_think_tags('<think>internal reasoning</think>\n{"tra_loi": "OK"}')
+        self.assertEqual(cleaned, '{"tra_loi": "OK"}')
+
+        fake_resp = MagicMock()
+        fake_resp.raise_for_status.return_value = None
+        fake_resp.json.return_value = {'response': '<think>plan</think>{"tra_loi": "Chào RM"}'}
+
+        with patch.dict(os.environ, {'LLM_PROVIDER': 'ollama', 'OLLAMA_MODEL': 'qwen3:8b'}):
+            self.assertEqual(advisor.active_model_name(), 'ollama:qwen3:8b')
+            with patch('httpx.post', return_value=fake_resp) as mock_post:
+                out = advisor._call_model('test prompt')
+                self.assertEqual(out, {'tra_loi': 'Chào RM'})
+                mock_post.assert_called_once()
+                sent_json = mock_post.call_args.kwargs['json']
+                self.assertEqual(sent_json['model'], 'qwen3:8b')
+                self.assertEqual(sent_json['format'], 'json')
+                self.assertEqual(sent_json['options']['temperature'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

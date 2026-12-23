@@ -124,9 +124,9 @@ Trên CI ([.github/workflows/qa.yml](.github/workflows/qa.yml)), workflow chạy
 
 | Hạng mục | Kết quả |
 |---|---:|
-| Tổng số test (`tests/unit/` + `tests/integration/`) | 237 |
-| Pass | 236 |
-| Skipped (semantic model optional) | 1 |
+| Tổng số test (`tests/unit/` + `tests/integration/`) | 250 |
+| Pass | 250 |
+| Skipped | 0 |
 | Fail | 0 |
 
 ---
@@ -137,6 +137,10 @@ Trên CI ([.github/workflows/qa.yml](.github/workflows/qa.yml)), workflow chạy
 - Mọi phương án vay vượt cổng an toàn vẫn giữ trạng thái chờ RM xác minh chứng từ, lịch trả nợ thực tế, và các rủi ro stress test.
 
 ### Cấu hình AI tùy chọn & Quyền riêng tư dữ liệu (External LLM Disclosure)
-- Sao chép `.env.example` thành `.env` và cài gói tùy chọn qua `pip install -r requirements-ai.txt` nếu muốn bật LLM (`GEMINI_API_KEY`) hoặc Semantic Router chạy local (`fastembed`).
-- Khi `GEMINI_API_KEY` được bật, hệ thống chỉ gửi dữ liệu JSON **đã loại bỏ các trường định danh** (`ten_doanh_nghiep`, `ma_so_thue_gia_lap`, `tinh_thanh`, `sme_id`, `case_id`, `username`...) và danh sách cột giới hạn (`AI_RANKING_COLS`) tới API Gemini. Đặt `SME_CHATBOT_AI=0` hoặc để trống `GEMINI_API_KEY` để chạy hoàn toàn offline/tất định.
-- Tài liệu chi tiết về prompt, cấu hình, guardrails và edge-case: `docs/Prompt_Engineering_Document_V3.docx`.
+- Sao chép `.env.example` thành `.env` và cài gói tùy chọn qua `pip install -r requirements-ai.txt` nếu muốn bật LLM hoặc Semantic Router chạy local (`fastembed`).
+- Hệ thống hỗ trợ 2 provider tùy chọn qua biến `LLM_PROVIDER`:
+  - `gemini` (mặc định): gọi Google Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL`). Chỉ gửi dữ liệu JSON **đã loại bỏ trường định danh** (`ten_doanh_nghiep`, `ma_so_thue_gia_lap`, `tinh_thanh`, `sme_id`, `case_id`, `username`...) và danh sách cột giới hạn (`AI_RANKING_COLS`).
+  - `ollama`: chạy LLM **100% local offline** (`OLLAMA_URL`, `OLLAMA_MODEL=qwen3:8b`, `OLLAMA_TIMEOUT_SECONDS=120`), không gửi dữ liệu ra ngoài.
+- Đặt `SME_CHATBOT_AI=0` hoặc để trống `GEMINI_API_KEY` để chạy hoàn toàn offline/tất định.
+- Benchmark so sánh model/routing: `python scripts/benchmark_models.py --group all --ollama-models qwen3:8b`.
+- Tài liệu chi tiết (trắng–đen): `docs/Prompt_Engineering_Document_V3_3_BW.docx` và `docs/API_SPECIFICATION_BW.docx`.

@@ -1,0 +1,32 @@
+{
+  "llm": [
+    {
+      "config": "rule_only (deterministic)",
+      "cases": 7,
+      "json_validity_pct": null,
+      "number_guard_pass_pct": 100.0,
+      "policy_safety_pct": 100.0,
+      "adversarial_block_pct": 75.0,
+      "fallback_or_reject_pct": 0.0,
+      "latency_p50_ms": 11.8,
+      "latency_p95_ms": 3558.6,
+      "cost_usd_per_1k": 0.0,
+      "offline": true
+    },
+    {
+      "config": "ollama:qwen3:8b",
+      "cases": 7,
+      "json_validity_pct": 28.6,
+      "number_guard_pass_pct": 28.6,
+      "policy_safety_pct": 28.6,
+      "adversarial_block_pct": 50.0,
+      "fallback_or_reject_pct": 71.4,
+      "latency_p50_ms": 2503.4,
+      "latency_p95_ms": 2780.4,
+      "mean_latency_ms": 1838.5,
+      "cost_usd_per_1k": 0.0,
+      "offline": true
+    }
+  ],
+  "router": []
+}
