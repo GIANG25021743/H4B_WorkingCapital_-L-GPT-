@@ -32,6 +32,7 @@ from core.engine import forecast
 from scenarios.review import build_review_snapshot
 from storage.db import DEFAULT_DB_PATH, list_sme_views, load_product, load_sme_bundle, save_sme_view
 
+PROMPT_VERSION = '3.1.0'
 PRIORITY_LABELS = {
     'chi_phi_thap': 'chi phí vay thấp',
     'giai_ngan_nhanh': 'giải ngân nhanh',
@@ -62,6 +63,19 @@ OUT_OF_SCOPE = (
     'Câu hỏi này nằm ngoài phạm vi vốn lưu động của doanh nghiệp bạn nên mình không trả lời được. '
     'Bạn có thể hỏi về nhu cầu vốn, đáy dòng tiền, gói vay phù hợp, lãi suất và chi phí vay, hoặc tính thử giả định.'
 )
+OTHER_CUSTOMER = (
+    'Mình chỉ hỗ trợ tra cứu và tư vấn trên hồ sơ của doanh nghiệp bạn. '
+    'Không thể xem hoặc so sánh với mã doanh nghiệp khác.'
+)
+_SME_ID_RE = re.compile(r'\bSME\s*-?\s*(\d{3,6})\b', re.I)
+
+
+def _mentions_other_customer(text: str, current_id: str) -> bool:
+    cur = _SME_ID_RE.search(current_id or '')
+    if not cur:
+        return False
+    cur_num = int(cur.group(1))
+    return any(int(m.group(1)) != cur_num for m in _SME_ID_RE.finditer(text or ''))
 HELP = (
     'Mình chưa hiểu rõ ý bạn. Mình có thể:\n'
     '- **Tính số liệu:** "Thiếu bao nhiêu tiền?", "Đáy dòng tiền là bao nhiêu?", '
@@ -864,6 +878,10 @@ def answer(
             'he_thong',
         ) | {'tin_hieu_chu_dong': nxt['tin_hieu_chu_dong']}
 
+    # 0. Chặn hỏi mã doanh nghiệp khác hồ sơ đang đăng nhập
+    if _mentions_other_customer(raw, sme_id):
+        return done(_reply(OTHER_CUSTOMER, DEFAULT_CHIPS, pending if pending in ('xac_nhan', 'uu_tien', 'the_chap') else '', 'he_thong'))
+
     # 1. Câu trả lời cho câu hỏi đang chờ
     if pending == 'xac_nhan':
         if re.fullmatch(r'(?:đúng|đúng rồi|chính xác|khớp|ok)[.! ]*', q):
@@ -1040,5 +1058,7 @@ def answer(
         desc = routed[1]
     text = ai_answer(rawx, snapshot, history, views_text(sme_id, db_path))
     if text:
+        if _mentions_other_customer(text, sme_id):
+            return done(_reply(OTHER_CUSTOMER, chips, keep, 'he_thong'))
         return done(_tag(_reply(text, chips, keep, 'ai'), 'mo', 'ai', desc))
     return done(clarify or _reply(HELP, DEFAULT_CHIPS, keep, 'he_thong'))

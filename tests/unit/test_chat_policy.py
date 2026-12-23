@@ -43,7 +43,7 @@ def test_advisor_loads_without_google_genai(monkeypatch):
 
     monkeypatch.setattr(builtins, '__import__', blocked)
     monkeypatch.setenv('GEMINI_API_KEY', 'x')
-    saved = sys.modules.pop('advisor')
+    saved = sys.modules.pop('chat.advisor', None)
     try:
         mod = importlib.import_module('chat.advisor')
         try:
@@ -53,4 +53,7 @@ def test_advisor_loads_without_google_genai(monkeypatch):
             raised = exc
         assert raised is not None
     finally:
-        sys.modules['advisor'] = saved
+        if saved is not None:
+            sys.modules['chat.advisor'] = saved
+        else:
+            sys.modules.pop('chat.advisor', None)

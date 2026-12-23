@@ -304,3 +304,21 @@ CREATE TABLE IF NOT EXISTS sme_chat_messages (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sme_chat_sme ON sme_chat_messages(sme_id, message_id);
+
+-- Nhật ký giám sát AI (không lưu PII hoặc nội dung nhạy cảm thô).
+CREATE TABLE IF NOT EXISTS ai_audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    role TEXT NOT NULL,
+    component TEXT NOT NULL,
+    sme_id TEXT,
+    model TEXT,
+    prompt_version TEXT,
+    prompt_hash TEXT,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL,
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    error_summary TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_audit_created ON ai_audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_ai_audit_component ON ai_audit_logs(component, status);

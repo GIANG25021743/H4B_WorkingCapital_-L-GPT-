@@ -133,5 +133,10 @@ Trên CI ([.github/workflows/qa.yml](.github/workflows/qa.yml)), workflow chạy
 
 ## 6. Lưu ý trước khi đóng gói / nộp bài
 
-- Không công bố `practice_set/`, các kết quả đối chiếu nội bộ từ practice set, hoặc dữ liệu tạm trong `.semantic_cache/`.
+- Không công bố `practice_set/`, các kết quả đối chiếu nội bộ từ practice set, file `.env`, hoặc dữ liệu tạm trong `.semantic_cache/`.
 - Mọi phương án vay vượt cổng an toàn vẫn giữ trạng thái chờ RM xác minh chứng từ, lịch trả nợ thực tế, và các rủi ro stress test.
+
+### Cấu hình AI tùy chọn & Quyền riêng tư dữ liệu (External LLM Disclosure)
+- Sao chép `.env.example` thành `.env` và cài gói tùy chọn qua `pip install -r requirements-ai.txt` nếu muốn bật LLM (`GEMINI_API_KEY`) hoặc Semantic Router chạy local (`fastembed`).
+- Khi `GEMINI_API_KEY` được bật, hệ thống chỉ gửi dữ liệu JSON **đã loại bỏ các trường định danh** (`ten_doanh_nghiep`, `ma_so_thue_gia_lap`, `tinh_thanh`, `sme_id`, `case_id`, `username`...) và danh sách cột giới hạn (`AI_RANKING_COLS`) tới API Gemini. Đặt `SME_CHATBOT_AI=0` hoặc để trống `GEMINI_API_KEY` để chạy hoàn toàn offline/tất định.
+- Tài liệu chi tiết về prompt, cấu hình, guardrails và edge-case: `docs/Prompt_Engineering_Document_V3.docx`.

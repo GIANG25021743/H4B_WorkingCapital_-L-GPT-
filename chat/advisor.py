@@ -4,16 +4,18 @@ Thứ hạng, điểm, số tiền do engine/ranking.py tính. AI chỉ diễn g
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import chat.number_guard as number_guard
 from core.ranking import build_ranking, check_ranking
-from storage.db import DEFAULT_DB_PATH
+from storage.db import DEFAULT_DB_PATH, log_ai_audit
 
 try:  # python-dotenv là tùy chọn: thiếu thì đọc biến môi trường như bình thường
     from dotenv import load_dotenv
@@ -21,6 +23,7 @@ try:  # python-dotenv là tùy chọn: thiếu thì đọc biến môi trường
 except ImportError:
     pass
 
+PROMPT_VERSION = '3.2.0'
 SKILL_DIR = Path(__file__).resolve().parent.parent / 'analysis_skill'
 
 
@@ -58,7 +61,7 @@ PROMPT = """Bạn là chuyên viên tư vấn vốn lưu động cho SME tại n
 
 QUY TẮC BẮT BUỘC
 1. Bảng "ranking" đã được hệ thống xếp hạng. KHÔNG đổi thứ hạng, KHÔNG thêm gói ngoài danh sách, KHÔNG bỏ gói nào.
-2. Chỉ dùng số liệu có trong dữ liệu. Không tự tính tổng, tỷ lệ hay số mới. Khi nêu số tiền, chép nguyên số VND trong dữ liệu.
+2. """ + number_guard.PROMPT_RULES + """
 3. "ket_luan_an_toan" do hệ thống quyết định, chép nguyên vào kết quả.
 4. Giải thích lý do bị chặn (cờ an toàn) và lý do bị loại (mã R01–R10 trong "rejected_eligibility") đúng theo
    TÀI LIỆU THAM CHIẾU bên dưới. Không suy đoán nguyên nhân khác.
@@ -126,6 +129,44 @@ def _strip_identifiers(obj: Any) -> Any:
     return obj
 
 
+_SME_ID_RE = re.compile(r'\bSME\s*-?\s*(\d{3,6})\b', re.I)
+
+
+def find_forbidden_phrases(text: str) -> list[str]:
+    """Return forbidden certainty phrases not negated within the same clause (up to 80 chars before match)."""
+    lowered = text.lower()
+    hits: list[str] = []
+    for phrase in FORBIDDEN_PHRASES:
+        for m in re.finditer(re.escape(phrase), lowered):
+            window_start = max(0, m.start() - 80)
+            before = lowered[window_start:m.start()]
+            # Restrict negation lookbehind to the current clause (after last sentence/clause punctuation).
+            clause_before = re.split(r'[.;!?\n]', before)[-1]
+            if not re.search(r'\b(?:không|chưa|chẳng)\b', clause_before):
+                hits.append(phrase)
+                break
+    return hits
+
+
+def _lever_allowed(action: str) -> bool:
+    norm = re.sub(r'\s+', ' ', action.strip().lower()).rstrip('.')
+    if not norm:
+        return False
+    for lever in ALLOWED_LEVERS:
+        l_norm = re.sub(r'\s+', ' ', lever.strip().lower()).rstrip('.')
+        if norm == l_norm or l_norm in norm:
+            return True
+    return False
+
+
+def _mentions_other_sme(text: str, current_id: str) -> bool:
+    cur = _SME_ID_RE.search(current_id or '')
+    if not cur:
+        return False
+    cur_num = int(cur.group(1))
+    return any(int(m.group(1)) != cur_num for m in _SME_ID_RE.finditer(text or ''))
+
+
 def check_ai(out: dict[str, Any], data: dict[str, Any]) -> list[str]:
     """Lỗi cấu trúc (bắt buộc sửa) và cảnh báo số liệu lạ. Trả về (lỗi)."""
     errs: list[str] = []
@@ -140,6 +181,9 @@ def check_ai(out: dict[str, Any], data: dict[str, Any]) -> list[str]:
     for g in out.get('giai_phap', []):
         if g.get('goi_muc_tieu') not in codes:
             errs.append(f"goi_muc_tieu '{g.get('goi_muc_tieu')}' không nằm trong ranking")
+        action = str(g.get('hanh_dong', '') or '')
+        if not _lever_allowed(action):
+            errs.append(f"hanh_dong '{action}' không thuộc danh sách allowed_levers")
     if data['ket_luan_an_toan'] in ('khong_can_von', 'khong_nen_vay_thieu_hut_co_cau') and any(
         g.get('goi_muc_tieu') for g in out.get('giai_phap', [])
     ):
@@ -149,13 +193,10 @@ def check_ai(out: dict[str, Any], data: dict[str, Any]) -> list[str]:
     if not isinstance(report, dict) or any(not str(report.get(k, '')).strip() for k in sections):
         errs.append('bao_cao phải có đủ 5 mục: ' + ', '.join(sections))
     text = json.dumps(out, ensure_ascii=False)
-    lowered = text.lower()
-    for phrase in FORBIDDEN_PHRASES:
-        for m in re.finditer(re.escape(phrase), lowered):
-            before = lowered[max(0, m.start() - 25):m.start()]
-            if not re.search(r'không|chưa|chẳng', before):  # câu phủ định ("chưa được duyệt") hợp lệ
-                errs.append(f"Không được dùng cụm khẳng định chắc chắn: '{phrase}'")
-                break
+    for phrase in find_forbidden_phrases(text):
+        errs.append(f"Không được dùng cụm khẳng định chắc chắn: '{phrase}'")
+    if data.get('sme_id') and _mentions_other_sme(text, str(data['sme_id'])):
+        errs.append('Kết quả không được nhắc đến mã doanh nghiệp khác hồ sơ đang mở')
     allowed = _numbers(data)
     for raw in re.findall(r'\d[\d.,]*\d', text):
         digits = re.sub(r'[.,]', '', raw)
@@ -186,6 +227,61 @@ def _call_model(prompt: str) -> dict[str, Any]:
     return json.loads(resp.text)
 
 
+def _render_advisor_output(
+    out: dict[str, Any],
+    slots: dict[str, Any],
+    policy_lits: set[str],
+) -> tuple[dict[str, Any], list[str], list[int]]:
+    """Render {{slot}} placeholders inside all narrative fields of advisor JSON and reject raw ungrounded numbers."""
+    errs: list[str] = []
+    computed: list[int] = []
+
+    def r_str(val: Any) -> str:
+        text, e, c = number_guard.render(str(val or ''), slots, policy_lits)
+        errs.extend(e)
+        computed.extend(c)
+        return text
+
+    rendered = dict(out)
+    if 'tom_tat' in out:
+        rendered['tom_tat'] = r_str(out.get('tom_tat'))
+    if isinstance(out.get('bao_cao'), dict):
+        rendered['bao_cao'] = {k: r_str(v) for k, v in out['bao_cao'].items()}
+    if isinstance(out.get('xep_hang'), list):
+        new_xh = []
+        for item in out['xep_hang']:
+            if not isinstance(item, dict):
+                continue
+            ni = dict(item)
+            ni['nhan_xet'] = r_str(item.get('nhan_xet'))
+            ni['rui_ro'] = r_str(item.get('rui_ro'))
+            if isinstance(item.get('ly_do_bi_chan'), list):
+                ni['ly_do_bi_chan'] = [r_str(x) for x in item['ly_do_bi_chan']]
+            new_xh.append(ni)
+        rendered['xep_hang'] = new_xh
+    if isinstance(out.get('giai_phap'), list):
+        new_gp = []
+        for item in out['giai_phap']:
+            if not isinstance(item, dict):
+                continue
+            ni = dict(item)
+            if isinstance(item.get('ly_do_bi_chan_giai_quyet'), list):
+                ni['ly_do_bi_chan_giai_quyet'] = [r_str(x) for x in item['ly_do_bi_chan_giai_quyet']]
+            ni['dieu_kien_can_dat'] = r_str(item.get('dieu_kien_can_dat'))
+            new_gp.append(ni)
+        rendered['giai_phap'] = new_gp
+    if isinstance(out.get('can_rm_xac_minh'), list):
+        rendered['can_rm_xac_minh'] = [r_str(x) for x in out['can_rm_xac_minh']]
+    return rendered, errs, computed
+
+
+def _safe_audit(**kwargs: Any) -> None:
+    try:
+        log_ai_audit(**kwargs)
+    except Exception:
+        pass
+
+
 def advise(
     sme_id: str,
     max_attempts: int = 2,
@@ -204,19 +300,75 @@ def advise(
 
     guardrails, reference = load_skill()
     payload = {**_strip_identifiers(data), 'allowed_levers': ALLOWED_LEVERS}
+    slots = number_guard.build_slots(payload)
+    policy_lits = number_guard.policy_literals(guardrails + reference)
     prompt = (
         PROMPT
         + '\nRÀO CHẮN BẮT BUỘC (analysis_skill/SKILL.md):\n' + guardrails
         + '\n\nTÀI LIỆU THAM CHIẾU (analysis_skill/references/error-codes.md):\n' + reference
         + '\n\nDỮ LIỆU:\n' + json.dumps(payload, ensure_ascii=False)
     )
+    prompt_hash = hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]
+    model_name = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash')
+    started = time.monotonic()
     feedback = ''
+    errs: list[str] = []
     for attempt in range(1, max_attempts + 1):
-        out = _call_model(prompt + feedback)
-        errs = check_ai(out, data)
+        try:
+            raw_out = _call_model(prompt + feedback)
+        except Exception as exc:
+            _safe_audit(
+                role='sme',
+                component='advisor',
+                status='ERROR',
+                sme_id=sme_id,
+                model=model_name,
+                prompt_version=PROMPT_VERSION,
+                prompt_hash=prompt_hash,
+                attempts=attempt,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                error_summary=f'{type(exc).__name__}: {exc}',
+                db_path=db_path,
+            )
+            raise
+        rendered_out, render_errs, computed = _render_advisor_output(
+            raw_out if isinstance(raw_out, dict) else {},
+            slots,
+            policy_lits,
+        )
+        check_data = {**data, '_computed_numbers': computed, 'sme_id': data.get('sme_id') or sme_id}
+        errs = render_errs + check_ai(rendered_out, check_data)
         if not errs:
-            return {'sme_id': sme_id, 'engine': data, 'ai': out, 'ai_check': 'OK', 'attempts': attempt}
-        feedback = '\n\nLẦN TRƯỚC BỊ TỪ CHỐI VÌ: ' + '; '.join(errs) + '\nHãy sửa và trả lại JSON.'
+            _safe_audit(
+                role='sme',
+                component='advisor',
+                status='OK',
+                sme_id=sme_id,
+                model=model_name,
+                prompt_version=PROMPT_VERSION,
+                prompt_hash=prompt_hash,
+                attempts=attempt,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                db_path=db_path,
+            )
+            return {'sme_id': sme_id, 'engine': data, 'ai': rendered_out, 'ai_check': 'OK', 'attempts': attempt}
+        feedback = (
+            '\n\nLẦN TRƯỚC BỊ TỪ CHỐI VÌ: ' + '; '.join(errs[:8])
+            + f'\nMột số tên giá trị hợp lệ: {number_guard.slot_hint(slots)}.\nHãy sửa và trả lại JSON.'
+        )
+    _safe_audit(
+        role='sme',
+        component='advisor',
+        status='REJECTED',
+        sme_id=sme_id,
+        model=model_name,
+        prompt_version=PROMPT_VERSION,
+        prompt_hash=prompt_hash,
+        attempts=max_attempts,
+        latency_ms=int((time.monotonic() - started) * 1000),
+        error_summary='; '.join(errs[:5]),
+        db_path=db_path,
+    )
     return {'sme_id': sme_id, 'engine': data, 'ai': None, 'ai_check': 'REJECTED', 'ai_errors': errs}
 
 

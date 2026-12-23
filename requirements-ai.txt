@@ -1,0 +1,5 @@
+# Optional AI & local semantic routing dependencies.
+# Core deterministic engine, FastAPI web app, CLI, and unit tests run without these.
+google-genai>=1.0
+fastembed>=0.4
+numpy>=1.26

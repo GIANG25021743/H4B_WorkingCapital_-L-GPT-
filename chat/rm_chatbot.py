@@ -20,9 +20,10 @@ import chat.semantic_router as semantic_router
 import scenarios.whatif_changes as whatif_changes
 import chat.rm_faq as rm_faq
 import scenarios.whatif as whatif
-from chat.advisor import FORBIDDEN_PHRASES, MissingApiKey, _call_model, _numbers, _strip_identifiers, load_skill
+from chat.advisor import FORBIDDEN_PHRASES, MissingApiKey, _call_model, _numbers, _strip_identifiers, find_forbidden_phrases, load_skill
 from storage.db import DEFAULT_DB_PATH, load_sme_bundle
 
+PROMPT_VERSION = '3.1.0'
 RM_SKILL_DIR = Path(__file__).resolve().parent.parent / 'analysis_skill' / 'rm'
 MAX_MODULES = 2
 MAX_HISTORY = 6
@@ -175,13 +176,8 @@ def check_answer(out: dict[str, Any], allowed_data: Any) -> list[str]:
     if not str(out.get('tra_loi', '')).strip():
         errs.append('tra_loi trống')
     text = json.dumps(out, ensure_ascii=False)
-    lowered = text.lower()
-    for phrase in FORBIDDEN_PHRASES:
-        for m in re.finditer(re.escape(phrase), lowered):
-            before = lowered[max(0, m.start() - 25):m.start()]
-            if not re.search(r'không|chưa|chẳng', before):
-                errs.append(f"Không được dùng cụm khẳng định chắc chắn: '{phrase}'")
-                break
+    for phrase in find_forbidden_phrases(text):
+        errs.append(f"Không được dùng cụm khẳng định chắc chắn: '{phrase}'")
     allowed = _numbers(allowed_data)
     for raw in re.findall(r'\d[\d.,]*\d', text):
         digits = re.sub(r'[.,]', '', raw)

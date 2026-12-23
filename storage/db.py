@@ -1697,6 +1697,86 @@ def list_sme_chat_messages(sme_id: str, limit: int = 40, db_path: Path | str = D
     return [dict(r) for r in reversed(rows)]
 
 
+_AI_AUDIT_DDL = """
+CREATE TABLE IF NOT EXISTS ai_audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    role TEXT NOT NULL,
+    component TEXT NOT NULL,
+    sme_id TEXT,
+    model TEXT,
+    prompt_version TEXT,
+    prompt_hash TEXT,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL,
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    error_summary TEXT
+);
+"""
+
+
+def log_ai_audit(
+    *,
+    role: str,
+    component: str,
+    status: str,
+    sme_id: str | None = None,
+    model: str | None = None,
+    prompt_version: str | None = None,
+    prompt_hash: str | None = None,
+    attempts: int = 1,
+    latency_ms: int = 0,
+    error_summary: str | None = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> int:
+    """Persist structured AI observability record (no raw PII or full user prompts)."""
+    with connect(db_path) as conn:
+        conn.execute(_AI_AUDIT_DDL)
+        with conn:
+            cur = conn.execute(
+                '''
+                INSERT INTO ai_audit_logs
+                    (created_at, role, component, sme_id, model, prompt_version, prompt_hash,
+                     attempts, status, latency_ms, error_summary)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''',
+                (
+                    _now_iso(),
+                    str(role)[:32],
+                    str(component)[:64],
+                    str(sme_id).strip()[:64] if sme_id else None,
+                    str(model)[:128] if model else None,
+                    str(prompt_version)[:32] if prompt_version else None,
+                    str(prompt_hash)[:64] if prompt_hash else None,
+                    int(attempts),
+                    str(status)[:32],
+                    max(0, int(latency_ms)),
+                    str(error_summary)[:500] if error_summary else None,
+                ),
+            )
+            return int(cur.lastrowid)
+
+
+def list_ai_audit_logs(
+    limit: int = 100,
+    component: str | None = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    with connect(db_path) as conn:
+        conn.execute(_AI_AUDIT_DDL)
+        if component:
+            rows = conn.execute(
+                'SELECT * FROM ai_audit_logs WHERE component = ? ORDER BY id DESC LIMIT ?',
+                (str(component).strip(), int(limit)),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                'SELECT * FROM ai_audit_logs ORDER BY id DESC LIMIT ?',
+                (int(limit),),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def _cli() -> None:
     parser = argparse.ArgumentParser(description='Quản trị kho lưu trữ SQLite đánh giá vốn lưu động SME.')
     parser.add_argument('--db', default=str(DEFAULT_DB_PATH), help='Đường dẫn file SQLite DB.')

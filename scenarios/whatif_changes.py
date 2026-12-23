@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 import scenarios.whatif as whatif
 
+PROMPT_VERSION = '3.1.0'
 MAX_CHANGES = 8
 UNITS = {'tỷ': 10**9, 'tỉ': 10**9, 'ty': 10**9, 'triệu': 10**6, 'trieu': 10**6, 'tr': 10**6, 'nghìn': 10**3, 'ngàn': 10**3, 'k': 10**3}
 UNIT_RE = '|'.join(sorted(UNITS, key=len, reverse=True))

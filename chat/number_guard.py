@@ -18,6 +18,7 @@ import re
 from decimal import Decimal, DivisionByZero, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
+PROMPT_VERSION = '3.1.0'
 PLACEHOLDER_RE = re.compile(r'\{\{\s*(.+?)\s*\}\}')
 DATE_RE = re.compile(r'\d{4}-\d{2}-\d{2}')
 CODE_RE = re.compile(r'\bP-[A-Z0-9-]+\b')
