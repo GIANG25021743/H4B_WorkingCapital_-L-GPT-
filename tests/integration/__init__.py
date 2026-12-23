@@ -1,1 +1,3 @@
-"""Integration tests."""
+from tests.conftest import install_ci_dataset_skip_guard
+
+install_ci_dataset_skip_guard()
