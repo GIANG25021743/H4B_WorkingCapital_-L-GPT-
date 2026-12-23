@@ -3,3 +3,13 @@ __pycache__/
 .venv/
 .env
 .semantic_cache/
+
+# Raw competition dataset, SQLite DB copy, practice set & batch CSV outputs (excluded from repo)
+data/*.csv
+storage/*.db
+storage/*.db-journal
+storage/*.db-wal
+storage/*.db-shm
+practice_set/
+original_outputs/
+outputs/*.csv
