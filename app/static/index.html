@@ -27,6 +27,7 @@
       </div>
       <div class="row">
         <span class="online" id="conn-badge"><i></i> <span id="conn-label">Hệ thống sẵn sàng</span></span>
+        <button type="button" id="btn-notifications" class="btn plain small" hidden>Thông báo <span id="notif-badge" class="badge rejected" hidden>0</span></button>
         <button type="button" id="btn-edit-profile" class="btn plain small" hidden>Dữ liệu hồ sơ</button>
         <button type="button" id="help" class="btn plain small">Hướng dẫn</button>
         <button type="button" class="btn linebtn small" id="close" hidden>Đóng hồ sơ</button>
@@ -78,6 +79,18 @@
     <p class="muted">Dữ liệu lưu trực tiếp vào SQLite theo mã doanh nghiệp để Engine tính toán dòng tiền 26 tuần và sàng lọc Phụ lục A (R01–R10).</p>
     <div class="edit-tabs" id="profileEditTabs"></div>
     <div id="profileEditBody"></div>
+  </dialog>
+
+  <dialog id="notifModal" class="wide-modal">
+    <div class="line">
+      <h2>Hộp thư thông báo kết quả RM</h2>
+      <div class="row">
+        <button type="button" class="btn linebtn small" id="markAllNotifsRead">Đánh dấu tất cả đã đọc</button>
+        <button type="button" class="btn plain" id="closeNotifModal">Đóng ✕</button>
+      </div>
+    </div>
+    <p class="muted">Lưu toàn bộ phản hồi và kết quả duyệt của chuyên viên RM gửi về cho doanh nghiệp.</p>
+    <div id="notifListBody"></div>
   </dialog>
 
   <script src="/static/app.js"></script>

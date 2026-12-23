@@ -39,7 +39,10 @@ from storage.db import (
     get_analysis_runs,
     get_consent,
     add_sme_chat_message,
+    create_sme_notification,
     get_latest_review,
+    list_sme_notifications,
+    mark_sme_notifications_read,
     get_purpose,
     list_reviews,
     list_session_events,
@@ -182,6 +185,10 @@ class DecisionRequest(BaseModel):
     return_reason_code: str = ''
     reject_reason_code: str = ''
     edit: dict[str, Any] | None = None
+
+
+class NotificationReadRequest(BaseModel):
+    notification_id: int | None = None
 
 
 class AuditReplayRequest(BaseModel):
@@ -475,6 +482,7 @@ def api_get_bundle(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, An
         summary, weekly_26 = forecast(case_for_cf, bundle['engine_inputs']['weekly'])
         urgent = is_urgent_case(case_for_cf, summary)
     position, triggers, intervals = summarize_position_and_triggers(bundle, summary)
+    notifs = list_sme_notifications(sid, db_path=db_p)
     return {
         'sme_id': sid,
         'purpose': purpose,
@@ -495,6 +503,8 @@ def api_get_bundle(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, An
             else None
         ),
         'latest_review': _sme_review_view(get_latest_review(sid, db_path=db_p)),
+        'notifications': notifs,
+        'unread_notifications': sum(1 for n in notifs if not n.get('is_read')),
         'events': list_session_events(sid, db_path=db_p),
         'analysis_history': runs,
     }
@@ -976,6 +986,33 @@ def api_history(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
     return {'sme_id': sess['sme_id'], 'runs': get_analysis_runs(sess['sme_id'], db_path=get_db_path())}
 
 
+@app.get('/api/me/notifications')
+def api_get_notifications(sess: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """Hộp thư thông báo kết quả RM gửi về cho doanh nghiệp."""
+    items = list_sme_notifications(sess['sme_id'], db_path=get_db_path())
+    return {
+        'sme_id': sess['sme_id'],
+        'items': items,
+        'unread_count': sum(1 for n in items if not n.get('is_read')),
+    }
+
+
+@app.post('/api/me/notifications/read')
+def api_mark_notifications_read(
+    req: NotificationReadRequest | None = None,
+    sess: dict[str, Any] = Depends(require_auth),
+) -> dict[str, Any]:
+    db_p = get_db_path()
+    nid = req.notification_id if req else None
+    updated = mark_sme_notifications_read(sess['sme_id'], notification_id=nid, db_path=db_p)
+    items = list_sme_notifications(sess['sme_id'], db_path=db_p)
+    return {
+        'updated': updated,
+        'items': items,
+        'unread_count': sum(1 for n in items if not n.get('is_read')),
+    }
+
+
 def _now_hhmm() -> str:
     return time.strftime('%H:%M %d/%m/%Y')
 
@@ -1146,6 +1183,21 @@ def api_rm_decide(
             updated_snapshot=updated_snapshot,
         )
         decided['events'] = list_session_events(sme_id, db_path=db_p)
+        notif_meta = {
+            'duyet': ('rm_da_duyet', 'Chuyên viên RM đã duyệt kết quả tư vấn'),
+            'bo_sung': ('can_bo_sung_ho_so', 'Chuyên viên RM yêu cầu bổ sung hồ sơ'),
+            'tu_choi': ('rm_tu_choi', 'Chuyên viên RM đã từ chối phương án'),
+        }
+        n_kind, n_title = notif_meta.get(req.decision, ('info', 'Cập nhật hồ sơ từ chuyên viên RM'))
+        create_sme_notification(
+            sme_id=sme_id,
+            kind=n_kind,
+            title=n_title,
+            message=note_sme,
+            rm_ho_ten=rm['ho_ten'],
+            review_id=req.review_id,
+            db_path=db_p,
+        )
         import scenarios.workflow_orchestrator as workflow_orchestrator
 
         decided['workflow'] = workflow_orchestrator.evaluate_workflow(

@@ -1777,6 +1777,88 @@ def list_ai_audit_logs(
     return [dict(r) for r in rows]
 
 
+_SME_NOTIF_DDL = """
+CREATE TABLE IF NOT EXISTS sme_notifications (
+    notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    review_id INTEGER,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    rm_ho_ten TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def create_sme_notification(
+    sme_id: str,
+    kind: str,
+    title: str,
+    message: str = '',
+    rm_ho_ten: str = '',
+    review_id: int | None = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Create a persistent applicant-facing notification (never pass internal RM notes)."""
+    with connect(db_path) as conn:
+        conn.execute(_SME_NOTIF_DDL)
+        with conn:
+            cur = conn.execute(
+                '''
+                INSERT INTO sme_notifications
+                    (sme_id, review_id, kind, title, message, rm_ho_ten, is_read, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                ''',
+                (
+                    str(sme_id).strip(),
+                    int(review_id) if review_id is not None else None,
+                    str(kind).strip()[:40],
+                    str(title).strip()[:200],
+                    str(message or '').strip()[:2000],
+                    str(rm_ho_ten or '').strip()[:120],
+                    _now_iso(),
+                ),
+            )
+            return dict(conn.execute('SELECT * FROM sme_notifications WHERE notification_id = ?', (cur.lastrowid,)).fetchone())
+
+
+def list_sme_notifications(
+    sme_id: str,
+    limit: int = 50,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    with connect(db_path) as conn:
+        conn.execute(_SME_NOTIF_DDL)
+        rows = conn.execute(
+            'SELECT * FROM sme_notifications WHERE sme_id = ? ORDER BY notification_id DESC LIMIT ?',
+            (str(sme_id).strip(), int(limit)),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def mark_sme_notifications_read(
+    sme_id: str,
+    notification_id: int | None = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> int:
+    with connect(db_path) as conn:
+        conn.execute(_SME_NOTIF_DDL)
+        with conn:
+            if notification_id is not None:
+                cur = conn.execute(
+                    'UPDATE sme_notifications SET is_read = 1 WHERE sme_id = ? AND notification_id = ?',
+                    (str(sme_id).strip(), int(notification_id)),
+                )
+            else:
+                cur = conn.execute(
+                    'UPDATE sme_notifications SET is_read = 1 WHERE sme_id = ? AND is_read = 0',
+                    (str(sme_id).strip(),),
+                )
+            return int(cur.rowcount or 0)
+
+
 def _cli() -> None:
     parser = argparse.ArgumentParser(description='Quản trị kho lưu trữ SQLite đánh giá vốn lưu động SME.')
     parser.add_argument('--db', default=str(DEFAULT_DB_PATH), help='Đường dẫn file SQLite DB.')

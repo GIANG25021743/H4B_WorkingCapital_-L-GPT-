@@ -114,6 +114,8 @@
     snapshot: null, // từ /api/me/ranking
     aiAdvice: null, // từ /api/me/advise
     events: [],
+    notifications: [],
+    unreadNotifications: 0,
     profileTab: 'profile',
 
     // Dữ liệu Cổng RM
@@ -219,14 +221,24 @@
         if (!state.review || r.status !== state.review.status || r.decided_at !== state.review.decided_at) {
           state.review = r;
           await fetchSmeSnapshotQuiet();
+          await refreshSmeNotificationsQuiet();
           render();
           if (r.status !== 'cho_rm_duyet') {
             stopPolling();
-            notice('Chuyên viên RM vừa cập nhật kết quả rà soát hồ sơ!');
+            notice('Chuyên viên RM vừa cập nhật kết quả rà soát hồ sơ! Kiểm tra mục Thông báo để xem chi tiết.');
           }
         }
       } catch { /* bỏ qua lỗi mạng tạm thời */ }
     }, 5000);
+  }
+
+  async function refreshSmeNotificationsQuiet() {
+    if (state.role !== 'sme' || !state.token) return;
+    try {
+      const nRes = await apiFetch('/api/me/notifications');
+      state.notifications = nRes.items || [];
+      state.unreadNotifications = Number(nRes.unread_count || 0);
+    } catch { /* bỏ qua lỗi tạm thời */ }
   }
 
   async function fetchSmeSnapshotQuiet() {
@@ -1429,7 +1441,7 @@
             <button type="button" class="btn linebtn small" data-act="download-json">Tải JSON</button>
           </div>
         </div>
-        <div class="note approved">Nội dung tư vấn đã được chuyên viên ${esc(rev.rm_ho_ten || 'RM')} duyệt lúc ${clock(rev.decided_at)}. Đây không phải quyết định phê duyệt cấp tín dụng.</div>
+        <div class="note approved">Nội dung tư vấn đã được chuyên viên ${esc(rev.rm_ho_ten || 'RM')} duyệt lúc ${clock(rev.decided_at)}. Đây không phải quyết định phê duyệt cấp tín dụng.${rev.ghi_chu_gui_sme ? `<br><b>Lời nhắn từ chuyên viên:</b> ${esc(rev.ghi_chu_gui_sme)}` : ''}</div>
         ${body}
         <button type="button" class="btn linebtn sectiongap" data-act="reopen-analysis">Phân tích lại với trọng số / dữ liệu mới</button>
         ${traceHtml(state.events, state.smeId)}`;
@@ -2007,6 +2019,15 @@
     el('close').hidden = !isSme;
     el('btn-logout').hidden = !isLogged;
     el('btn-edit-profile').hidden = !isSme;
+    if (el('btn-notifications')) {
+      el('btn-notifications').hidden = !isSme;
+      const nb = el('notif-badge');
+      if (nb) {
+        const cnt = Number(state.unreadNotifications || 0);
+        nb.textContent = String(cnt);
+        nb.hidden = cnt <= 0;
+      }
+    }
     el('nav-workspace').hidden = isSme || isRm;
     el('nav-agents').hidden = isSme || isRm;
     el('conn-label').textContent = isRm
@@ -2088,6 +2109,8 @@
     state.forecast = (cfPreviewPayload && cfPreviewPayload.cashflow_forecast) || b.cashflow_preview;
     state.events = (cfPreviewPayload && cfPreviewPayload.events) || b.events || [];
     state.review = b.latest_review || { status: 'chua_gui' };
+    state.notifications = b.notifications || [];
+    state.unreadNotifications = Number(b.unread_notifications || 0);
     if (cfPreviewPayload && cfPreviewPayload.risk_appetite) {
       state.riskAppetite = cfPreviewPayload.risk_appetite;
       state.choicePreview = cfPreviewPayload.choice_preview;
@@ -2657,6 +2680,79 @@
         notice('Đã lưu dữ liệu hồ sơ thành công!');
       });
     });
+
+    // Hộp thư thông báo kết quả RM gửi về cho SME
+    function renderNotificationsModal() {
+      const body = el('notifListBody');
+      if (!body) return;
+      const items = state.notifications || [];
+      if (!items.length) {
+        body.innerHTML = '<p class="muted" style="padding:18px 0">Chưa có thông báo nào từ chuyên viên RM.</p>';
+        return;
+      }
+      body.innerHTML = items.map((n) => {
+        const b = REVIEW_BADGE[n.kind] || ['Thông báo', ''];
+        const unread = !Number(n.is_read);
+        return `<article class="card" style="margin-bottom:10px;${unread ? 'border-color:#00B74F;border-width:2px;' : ''}">
+          <div class="line">
+            <div class="row">
+              ${badge(b[0], b[1])}
+              <b>${esc(n.title)}</b>
+              ${unread ? badge('Mới', 'rejected') : ''}
+            </div>
+            <small class="muted">${clock(n.created_at)}${n.rm_ho_ten ? ` · ${esc(n.rm_ho_ten)}` : ''}</small>
+          </div>
+          ${n.message ? `<p style="margin:8px 0">${esc(n.message)}</p>` : ''}
+          <div class="row" style="margin-top:8px">
+            <button type="button" class="btn primary small" data-open-notif="${n.notification_id}">Xem kết quả tư vấn</button>
+          </div>
+        </article>`;
+      }).join('');
+      body.querySelectorAll('[data-open-notif]').forEach((btn) => {
+        btn.onclick = () => runTask(async () => {
+          const nid = Number(btn.dataset.openNotif);
+          const res = await apiFetch('/api/me/notifications/read', {
+            method: 'POST',
+            body: JSON.stringify({ notification_id: nid }),
+          });
+          state.notifications = res.items || [];
+          state.unreadNotifications = Number(res.unread_count || 0);
+          el('notifModal')?.close();
+          await refreshSmeBundleFromServer();
+          await fetchSmeSnapshotQuiet();
+          if (state.review && state.review.status !== 'chua_gui') {
+            state.step = 3;
+            state.panel = 'summary';
+          }
+          render();
+          window.scrollTo(0, 0);
+        });
+      });
+    }
+
+    if (el('btn-notifications')) {
+      el('btn-notifications').onclick = () => runTask(async () => {
+        await refreshSmeNotificationsQuiet();
+        render();
+        renderNotificationsModal();
+        el('notifModal')?.showModal();
+      });
+    }
+    if (el('closeNotifModal')) {
+      el('closeNotifModal').onclick = () => el('notifModal')?.close();
+    }
+    if (el('markAllNotifsRead')) {
+      el('markAllNotifsRead').onclick = () => runTask(async () => {
+        const res = await apiFetch('/api/me/notifications/read', {
+          method: 'POST',
+          body: JSON.stringify({}),
+        });
+        state.notifications = res.items || [];
+        state.unreadNotifications = Number(res.unread_count || 0);
+        render();
+        renderNotificationsModal();
+      });
+    }
 
     // Dialogs hướng dẫn & đóng phiên
     el('help').onclick = () => el('helpbox').showModal();

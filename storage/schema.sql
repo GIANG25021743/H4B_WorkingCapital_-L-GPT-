@@ -322,3 +322,17 @@ CREATE TABLE IF NOT EXISTS ai_audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_audit_created ON ai_audit_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_ai_audit_component ON ai_audit_logs(component, status);
+
+-- Hộp thư thông báo kết quả RM trả về cho doanh nghiệp (SME) — không chứa ghi chú nội bộ của RM.
+CREATE TABLE IF NOT EXISTS sme_notifications (
+    notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sme_id TEXT NOT NULL REFERENCES sme_profiles(sme_id) ON DELETE CASCADE,
+    review_id INTEGER,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    rm_ho_ten TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sme_notif_sme ON sme_notifications(sme_id, notification_id);
