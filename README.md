@@ -144,3 +144,9 @@ Trên CI ([.github/workflows/qa.yml](.github/workflows/qa.yml)), workflow chạy
 - Đặt `SME_CHATBOT_AI=0` hoặc để trống `GEMINI_API_KEY` để chạy hoàn toàn offline/tất định.
 - Benchmark so sánh model/routing: `python scripts/benchmark_models.py --group all --ollama-models qwen3:8b`.
 - Tài liệu chi tiết (trắng–đen): `docs/Prompt_Engineering_Document_V3_3_BW.docx` và `docs/API_SPECIFICATION_BW.docx`.
+
+### Human review before any recommendation
+
+The in-app assistant answers questions about the business's own profile, including estimated cost and coverage of financing options. These are reference figures only, not a recommendation, a bank quote or a loan approval, and the assistant says so in its replies. The advisory recommendation follows a separate path: the relationship manager (RM) reviews the case, ticks the review confirmation, then approves, edits, returns or rejects it. The business receives the advisory result only after the RM approves. RM approval covers the advisory content, not the loan itself.
+
+Known limitation: the assistant can show product names and estimated costs before RM review.
